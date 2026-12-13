@@ -2,6 +2,22 @@
 
 Module đầu tiên trong lộ trình 12 tuần xây dựng nền tảng **Trustworthy Enterprise AI Knowledge Intelligence Platform** (Nền tảng AI tri thức doanh nghiệp có kiểm chứng, bảo mật và đánh giá chất lượng).
 
+## Tóm tắt công việc Tuần 1 đã hoàn thành
+
+- **Chốt đối tượng học (Module):** `Document Ingestion & Chunking Module` (Track: Backend – AI Engineering).
+- **Xây dựng mã nguồn & API chạy thực tế:**
+  - `Document Loader` ([`app/ingestion/loader.py`](app/ingestion/loader.py)): đọc tệp `.txt` UTF-8 (xử lý `utf-8-sig` BOM), kiểm tra tồn tại/rỗng/kích thước/định dạng, thiết kế sẵn `BaseDocumentLoader` & `DocumentLoaderFactory` để mở rộng PDF/DOCX ở các tuần sau.
+  - `Text Cleaner` ([`app/ingestion/cleaner.py`](app/ingestion/cleaner.py)): chuẩn hóa Unicode `NFC` cho tiếng Việt, chuẩn hóa `\r\n`, gộp khoảng trắng thừa và giữ cấu trúc đoạn văn.
+  - `Text Chunker` ([`app/ingestion/chunker.py`](app/ingestion/chunker.py)): chia đoạn có `chunk_size` và `chunk_overlap` cấu hình được qua `.env`, cắt theo ranh giới từ và gắn metadata vị trí (`source_file`, `chunk_index`, `content`, `start_position`, `end_position`).
+  - `FastAPI & Bảo mật` ([`app/api/routes.py`](app/api/routes.py), [`main.py`](main.py)): cung cấp các endpoint `/health`, `/documents`, `/file`, `/upload`, `/text`; chặn Path Traversal (`403`) và trả lỗi cấu trúc chuẩn JSON.
+- **Dữ liệu giả lập:** 5 tài liệu mẫu tiếng Việt của doanh nghiệp giả lập ABC Corporation trong [`data/mock_documents/`](data/mock_documents/) (không chứa dữ liệu thật/bí mật).
+- **Kiểm thử tự động:** `34/34` unit test & API integration test đạt (`python -m pytest -v`) trong [`tests/`](tests/).
+- **Báo cáo & Minh chứng Tuần 1:**
+  - [`reports/week_01/Bao_Cao_Thuc_Hanh_Tuan_1_Kiem_Chung_AI.pdf`](reports/week_01/Bao_Cao_Thuc_Hanh_Tuan_1_Kiem_Chung_AI.pdf) (Bắt buộc 1 – 1 trang A4).
+  - [`reports/week_01/Bang_Phan_Loai_Du_Lieu_AI_Tuan_1.pdf`](reports/week_01/Bang_Phan_Loai_Du_Lieu_AI_Tuan_1.pdf) (Bắt buộc 2 – 1 trang A4).
+  - [`reports/week_01/Phu_Luc_Minh_Chung_Tuan_1.pdf`](reports/week_01/Phu_Luc_Minh_Chung_Tuan_1.pdf) & [`reports/week_01/evidence/`](reports/week_01/evidence/) (4 ảnh chụp minh chứng thực tế).
+  - [`Tuan1_BaiTap_HoanChinh_CoMinhChung_ChuanWord.docx`](Tuan1_BaiTap_HoanChinh_CoMinhChung_ChuanWord.docx) (Bản Word tổng hợp đầy đủ Tuần 1).
+
 > **Lưu ý phạm vi Tuần 1:** Giai đoạn này chỉ tập trung xây dựng và kiểm chứng vững chắc lớp **Document Ingestion & Chunking** (đọc file `.txt` UTF-8, làm sạch văn bản tiếng Việt, chia đoạn có overlap kèm metadata, phục vụ qua FastAPI và kiểm thử bằng Pytest). Các thành phần Embedding, Vector DB, Reranking, LLM Generation, Agent chưa triển khai ở tuần này.
 
 ---

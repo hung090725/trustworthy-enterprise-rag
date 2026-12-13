@@ -14,8 +14,9 @@ ENV/
 .env
 .env.local
 
-# IDE & OS
+# IDE & OS & Office temp locks
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
+~$*.docx

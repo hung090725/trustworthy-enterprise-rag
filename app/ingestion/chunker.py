@@ -1,0 +1,136 @@
+"""Configurable text chunking with overlap and exact character position metadata."""
+
+from dataclasses import dataclass
+
+from app.core.exceptions import InvalidChunkConfigError
+
+
+@dataclass(frozen=True)
+class TextChunk:
+    """A single chunk extracted from a document with positional metadata."""
+
+    source_file: str
+    chunk_index: int
+    content: str
+    start_position: int
+    end_position: int
+
+
+def validate_chunk_config(chunk_size: int, chunk_overlap: int) -> None:
+    """Validate chunk_size and chunk_overlap parameters."""
+    if isinstance(chunk_size, bool) or not isinstance(chunk_size, int) or chunk_size <= 0:
+        raise InvalidChunkConfigError("chunk_size must be a positive integer greater than 0.")
+    if isinstance(chunk_overlap, bool) or not isinstance(chunk_overlap, int) or chunk_overlap < 0:
+        raise InvalidChunkConfigError("chunk_overlap must be a non-negative integer (>= 0).")
+    if chunk_overlap >= chunk_size:
+        raise InvalidChunkConfigError(
+            f"chunk_overlap ({chunk_overlap}) must be strictly smaller than chunk_size ({chunk_size})."
+        )
+
+
+def _find_word_boundary_end(text: str, start: int, candidate_end: int, min_end: int) -> int:
+    """Pull candidate_end back to a whitespace boundary when safe to avoid splitting words."""
+    if candidate_end >= len(text):
+        return len(text)
+
+    # If the next character is already whitespace, candidate_end is already at a clean boundary
+    if text[candidate_end].isspace():
+        return candidate_end
+
+    # Search backwards in the trailing region for a space or newline
+    for idx in range(candidate_end - 1, min_end - 1, -1):
+        if text[idx].isspace():
+            # Include up to the character just before whitespace, or keep whitespace?
+            # Keeping idx (excluding trailing space if idx > min_end) can create a 1-char gap when overlap=0.
+            # Including the whitespace at idx+1 guarantees zero character loss when overlap=0.
+            return idx + 1
+
+    return candidate_end
+
+
+def _find_word_boundary_next_start(text: str, current_start: int, target_next: int, current_end: int) -> int:
+    """Adjust next_start to the start of a word when overlapping so chunks begin cleanly."""
+    if target_next <= current_start:
+        return current_start + 1
+
+    # If target_next already lands right after whitespace or at index 0, keep it
+    if text[target_next - 1].isspace():
+        return target_next
+
+    # Pull back slightly to the beginning of the current word if it still advances past current_start
+    for idx in range(target_next - 1, current_start, -1):
+        if text[idx].isspace() and idx + 1 <= current_end:
+            return idx + 1
+
+    return target_next
+
+
+def chunk_text(
+    text: str,
+    source_file: str,
+    chunk_size: int,
+    chunk_overlap: int,
+) -> list[TextChunk]:
+    """Split text into ordered chunks while preserving all content and overlap.
+
+    Guarantees:
+    - Exact slice invariant: text[chunk.start_position:chunk.end_position] == chunk.content.
+    - Full coverage: chunks[0].start_position == 0 and chunks[-1].end_position == len(text).
+    - No content loss: chunks[i+1].start_position <= chunks[i].end_position.
+    """
+    validate_chunk_config(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+
+    if not text or not text.strip():
+        return []
+
+    text_length = len(text)
+    if text_length <= chunk_size:
+        return [
+            TextChunk(
+                source_file=source_file,
+                chunk_index=0,
+                content=text,
+                start_position=0,
+                end_position=text_length,
+            )
+        ]
+
+    chunks: list[TextChunk] = []
+    start = 0
+    chunk_index = 0
+
+    while start < text_length:
+        candidate_end = min(start + chunk_size, text_length)
+        # Ensure end stays far enough ahead so next_start always advances strictly past start
+        min_end = min(text_length, start + max(chunk_overlap + 1, chunk_size // 2))
+        end = _find_word_boundary_end(text, start=start, candidate_end=candidate_end, min_end=min_end)
+
+        chunk_content = text[start:end]
+        chunks.append(
+            TextChunk(
+                source_file=source_file,
+                chunk_index=chunk_index,
+                content=chunk_content,
+                start_position=start,
+                end_position=end,
+            )
+        )
+        chunk_index += 1
+
+        if end >= text_length:
+            break
+
+        if chunk_overlap == 0:
+            next_start = end
+        else:
+            raw_next_start = max(start + 1, end - chunk_overlap)
+            next_start = _find_word_boundary_next_start(
+                text,
+                current_start=start,
+                target_next=raw_next_start,
+                current_end=end,
+            )
+
+        start = next_start
+
+    return chunks

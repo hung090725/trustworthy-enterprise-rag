@@ -1,0 +1,178 @@
+================================================================================
+TUẦN 1 – KHỞI ĐỘNG & AN TOÀN THÔNG TIN
+ĐỐI TƯỢNG HỌC (XUYÊN SUỐT 12 TUẦN):
+NỀN TẢNG AI TRI THỨC DOANH NGHIỆP CÓ KIỂM CHỨNG, BẢO MẬT VÀ ĐÁNH GIÁ CHẤT LƯỢNG
+(Hình thức tự học & tự triển khai hoàn toàn – Không có mentor hướng dẫn trực tiếp)
+================================================================================
+
+MỤC LỤC NỘI DUNG
+1. Phần 1: Thực hành Tuần 1 (Môi trường, Đối tượng học, Hỏi AI & Đối chiếu nguồn thật)
+2. Phần 2: Bài tập về nhà Bắt buộc 1 – Ghi chú 1 trang ("AI đúng ở đâu, sai ở đâu")
+3. Phần 3: Bài tập về nhà Bắt buộc 2 – Bảng "Được / Không được đưa vào AI"
+4. Phần 4: Bài tập Mở rộng – Hai cách hỏi, một câu hỏi (So sánh Prompt)
+5. Phần 5: Tự kiểm tra cuối tuần (5 câu hỏi & Đối chiếu đáp án)
+6. Phần 6: Sổ ghi chú cá nhân & Checklist hoàn thành Tuần 1
+
+--------------------------------------------------------------------------------
+PHẦN 1: THỰC HÀNH TUẦN 1
+--------------------------------------------------------------------------------
+
+1.1. Tự cài đặt & chạy công cụ AI (Tự chủ 100%)
+- Công cụ AI sử dụng: Công cụ AI hỗ trợ lập trình / trợ lý trò chuyện chạy trên môi trường local/cloud được phép sử dụng cho kiến thức công khai & dữ liệu giả lập (ví dụ: Antigravity / VS Code + Python 3.11.9).
+- Trạng thái môi trường: Đã tự cài đặt và kiểm tra hoạt động ổn định (Python 3.11.9, thư viện python-docx hoạt động bình thường).
+- Vấn đề tự xử lý: Không có tài liệu nội bộ từ mentor, nên tự thiết lập nguyên tắc chỉ dùng tài liệu chuẩn công khai (OWASP, NIST, RAGAS) và tự tạo dữ liệu giả lập (mock data) để thực hành, tuyệt đối không đưa thông tin thật hoặc bí mật vào prompt.
+
+1.2. Chốt "Đối tượng học" xuyên suốt 12 tuần
+- Tên đối tượng: Nền tảng AI tri thức doanh nghiệp có kiểm chứng, bảo mật và đánh giá chất lượng (Enterprise Knowledge AI Platform with Verification, Security & Quality Evaluation).
+- Lý do chọn (đủ độ phức tạp cho 12 tuần): Kết hợp đủ 3 trụ cột kỹ thuật thực tế:
+  (1) Truy xuất & Kiểm chứng (RAG có trích dẫn nguồn, phát hiện hallucination);
+  (2) Bảo mật & Phân quyền (RBAC theo quyền người dùng, chống Prompt Injection, lọc PII/Sensitive Info);
+  (3) Đánh giá chất lượng (đo lường Faithfulness, Answer Relevancy, Context Precision/Recall).
+
+1.3. Hỏi AI giải thích đối tượng học (Tách nhỏ từng ý theo chuẩn kiểm chứng)
+* Prompt đã dùng:
+  "Hãy giải thích về kiến trúc của một nền tảng AI tri thức doanh nghiệp có kiểm chứng, bảo mật và đánh giá chất lượng. Hãy tách nhỏ từng ý rõ ràng theo 3 phần: (1) Mục đích, (2) Luồng chính, (3) Các phần phụ thuộc & chuẩn đánh giá/bảo mật phổ biến."
+
+* Tóm tắt các ý AI trả lời (đã tách nhỏ từng ý để kiểm chứng):
+  - Ý 1 (Mục đích kiểm chứng): Nền tảng giúp nhân viên tra cứu tri thức nội bộ bằng ngôn ngữ tự nhiên nhưng mọi câu trả lời đều phải bám sát tài liệu gốc (grounding/citation) để giảm thiểu hallucination.
+  - Ý 2 (Bảo mật RAG - LLM02): Trong OWASP LLM Top 10 (2025), rủi ro lộ thông tin nhạy cảm (Sensitive Information Disclosure) nằm ở nhóm đầu; hệ thống RAG phải lọc quyền truy cập tài liệu (access control) theo đúng quyền của người hỏi trước khi đưa ngữ cảnh vào LLM.
+  - Ý 3 (Bảo mật Prompt Injection - LLM01): Prompt Injection gián tiếp (Indirect Prompt Injection) có thể ẩn trong tài liệu/PDF nội bộ được nạp vào kho tri thức, khiến LLM bị điều khiển ngoài ý muốn.
+  - Ý 4 (Đánh giá chất lượng - RAGAS Faithfulness): Chỉ số Faithfulness trong framework RAGAS đo độ bám sát của câu trả lời so với ngữ cảnh được truy xuất và không cần câu trả lời mẫu (ground truth) từ con người.
+  - Ý 5 (Đánh giá chất lượng - RAGAS Context Recall): AI khẳng định toàn bộ các chỉ số cốt lõi của RAGAS bao gồm cả Context Recall đều là "reference-free" (không cần ground truth).
+  - Ý 6 (Khung quản trị rủi ro - NIST AI RMF 1.0): NIST AI RMF 1.0 gồm 4 chức năng cốt lõi là Govern, Map, Measure, Manage và là một tiêu chuẩn cấp chứng chỉ bắt buộc đối với mọi doanh nghiệp triển khai AI.
+  - Ý 7 (Chi tiết triển khai RBAC trong Vector DB): Với dự án cụ thể của doanh nghiệp, việc phân quyền tài liệu nên tách index riêng theo từng phòng ban hay dùng chung một index kèm metadata filter sẽ tối ưu hơn cho hệ thống hiện tại.
+
+1.4. Bảng đối chiếu từng ý AI nói với nguồn thật (7 dòng – tách nhỏ từng ý)
+
+| STT | Ý AI nói (đã tách nhỏ) | Nguồn kiểm chứng thật | Kết quả (Đúng / Sai / Chưa rõ) | Giải thích đối chiếu |
+|-----|------------------------|-----------------------|-------------------------------|----------------------|
+| 1 | Nền tảng tri thức doanh nghiệp dùng cơ chế bám sát ngữ cảnh (grounding) để giảm hallucination, nhưng câu trả lời bám sát ngữ cảnh vẫn chưa chắc đúng nếu tài liệu gốc bị cũ. | Tài liệu RAGAS (docs.ragas.io) – mục Faithfulness | Đúng | Tài liệu RAGAS ghi rõ: Faithfulness chỉ đo tính nhất quán với context được truy xuất, không đo sự thật tuyệt đối nếu retriever lấy nhầm tài liệu lỗi thời. |
+| 2 | Sensitive Information Disclosure là một trong các rủi ro hàng đầu trong OWASP LLM Top 10 (2025) và cần kiểm soát quyền truy cập tài liệu (Strict RAG Access Controls) trước khi đưa vào prompt. | OWASP Top 10 for Large Language Model Applications (2025) – LLM02:2025 | Đúng | LLM02:2025 là Sensitive Information Disclosure (xếp hạng #2); biện pháp chính gồm lọc quyền theo ngữ cảnh người dùng trước khi chèn vào prompt và làm sạch PII/credentials. |
+| 3 | Indirect Prompt Injection có thể xảy ra thông qua tài liệu/PDF bên ngoài hoặc nội bộ được nạp vào hệ thống, làm chệch hướng hành vi LLM. | OWASP Top 10 for Large Language Model Applications (2025) – LLM01:2025 | Đúng | LLM01:2025 (xếp hạng #1) định nghĩa rõ Indirect Prompt Injection là việc LLM đọc nội dung không đáng tin (web, email, PDF, API) chứa lệnh ẩn độc hại. |
+| 4 | Chỉ số Faithfulness trong RAGAS không cần ground truth (câu trả lời mẫu của con người) để chấm điểm. | Tài liệu RAGAS (docs.ragas.io) – mục Faithfulness & Metrics | Đúng | Faithfulness tách câu trả lời thành các phát biểu nhỏ và đối chiếu trực tiếp với retrieved context (reference-free). |
+| 5 | Toàn bộ các chỉ số cốt lõi của RAGAS bao gồm Context Recall đều không cần ground truth (reference-free). | Tài liệu RAGAS (docs.ragas.io) – bảng so sánh các metrics | Sai | Chỉ Faithfulness và Answer Relevancy là reference-free; Context Recall BẮT BUỘC cần ground truth (reference) để kiểm tra retriever có lấy đủ thông tin cần thiết hay không. |
+| 6 | NIST AI RMF 1.0 gồm 4 chức năng Govern, Map, Measure, Manage và là tiêu chuẩn cấp chứng chỉ bắt buộc. | Tài liệu chính thức NIST AI RMF 1.0 (nist.gov, 01/2023) | Sai (đúng một phần, sai kết luận) | 4 chức năng Govern, Map, Measure, Manage là ĐÚNG; nhưng NIST AI RMF 1.0 ghi rõ đây là khung hướng dẫn TỰ NGUYỆN và linh hoạt (voluntary and flexible), KHÔNG phải tiêu chuẩn cấp chứng chỉ bắt buộc. |
+| 7 | Nên tách index Vector DB theo phòng ban hay dùng chung 1 index với metadata filter cho hệ thống của mình. | Chưa có tài liệu kiến trúc/quy mô dữ liệu thực tế của doanh nghiệp | Chưa rõ | Phụ thuộc số lượng tài liệu, tần suất cập nhật phân quyền và yêu cầu cô lập dữ liệu (multi-tenancy) của từng dự án cụ thể; cần đo benchmark thực tế ở các tuần sau. |
+
+
+--------------------------------------------------------------------------------
+PHẦN 2: BÀI TẬP VỀ NHÀ BẮT BUỘC 1 – GHI CHÚ 1 TRANG
+("AI đúng ở đâu, sai ở đâu, bài học rút ra")
+--------------------------------------------------------------------------------
+
+CHỦ ĐỀ: Kiểm chứng câu trả lời của AI về "Nền tảng AI tri thức doanh nghiệp có kiểm chứng, bảo mật và đánh giá chất lượng"
+NGƯỜI THỰC HIỆN: Tự làm (không có mentor hướng dẫn)
+
+1. Tóm tắt kết quả đối chiếu (7 ý đã tách nhỏ):
+- Đúng (4/7 ý):
+  + Cơ chế grounding/RAG giúp giảm bịa đặt nhưng phụ thuộc chất lượng tài liệu đầu vào (Nguồn: RAGAS docs).
+  + OWASP LLM02:2025 (Sensitive Information Disclosure) yêu cầu lọc quyền truy cập tài liệu RAG theo quyền user trước khi đưa vào prompt (Nguồn: OWASP LLM Top 10 2025).
+  + OWASP LLM01:2025 (Indirect Prompt Injection) có thể xâm nhập qua file PDF/tài liệu nạp vào kho tri thức (Nguồn: OWASP LLM Top 10 2025).
+  + RAGAS Faithfulness là chỉ số reference-free, không cần ground truth (Nguồn: RAGAS docs).
+- Sai (2/7 ý):
+  + AI gộp chung Context Recall là không cần ground truth -> SAI theo RAGAS docs (Context Recall cần ground truth).
+  + AI nói NIST AI RMF 1.0 là tiêu chuẩn cấp chứng chỉ bắt buộc -> SAI theo nist.gov (đây là khung hướng dẫn tự nguyện, linh hoạt).
+- Chưa rõ (1/7 ý):
+  + Kiến trúc tách index hay dùng metadata filter trong Vector DB -> CHƯA RÕ vì thiếu ràng buộc quy mô dữ liệu và yêu cầu cô lập thực tế.
+
+2. AI đúng ở đâu và sai ở đâu?
+- AI đúng ở đâu: AI tổng hợp rất tốt bức tranh tổng thể, tên các chuẩn phổ biến (OWASP LLM01/02, RAGAS, NIST AI RMF) và giải thích đúng khái niệm cốt lõi khi câu hỏi rõ phạm vi.
+- AI sai (hallucinate / suy diễn ẩu) ở đâu:
+  (a) Hay "đánh đồng" các khái niệm gần nhau trong cùng một thư viện (ví dụ: thấy Faithfulness không cần ground truth nên suy luôn Context Recall cũng không cần).
+  (b) Hay thêm tính chất pháp lý/bắt buộc không có thật vào tên khung tiêu chuẩn (nói NIST AI RMF là bắt buộc cấp chứng chỉ).
+  (c) Tự tin đưa ra kết luận kiến trúc khi chưa có dữ liệu bối cảnh thực tế.
+
+3. Bài học rút ra & Nguyên tắc áp dụng:
+- Phải "split nhỏ từng ý" khi kiểm chứng (không kiểm tra gộp cả đoạn văn dài của AI).
+- Áp dụng quy trình 4 bước: Hỏi cụ thể -> Đòi dẫn nguồn -> Đối chiếu trực tiếp tài liệu gốc -> Dùng hoặc loại bỏ.
+- Tuyệt đối không chép nguyên văn câu trả lời của AI vào tài liệu thiết kế hay code khi chưa mở tài liệu gốc kiểm tra từng chi tiết.
+
+
+--------------------------------------------------------------------------------
+PHẦN 3: BÀI TẬP VỀ NHÀ BẮT BUỘC 2 – BẢNG "ĐƯỢC / KHÔNG ĐƯỢC ĐƯA VÀO AI"
+--------------------------------------------------------------------------------
+
+Áp dụng cho dự án: Nền tảng AI tri thức doanh nghiệp có kiểm chứng, bảo mật và đánh giá chất lượng.
+(Phân loại chi tiết theo nguyên tắc: phân biệt rõ dữ liệu giả/mẫu với dữ liệu thật, và điều kiện ẩn danh nếu cần xử lý dữ liệu thật).
+
+| Nhóm quyết định | Dữ liệu / Tài nguyên trong dự án | Ví dụ cụ thể | Lý do & Điều kiện xử lý chi tiết |
+|-----------------|----------------------------------|--------------|----------------------------------|
+| KHÔNG ĐƯỢC | 1. Khóa bí mật & thông tin xác thực | API Key của OpenAI/Gemini, Vector DB Secret Key, JWT Secret, chuỗi kết nối DB production | Bí mật hệ thống; nếu lộ vào hội thoại/log AI bên ngoài sẽ dẫn đến chiếm quyền truy cập hoặc phát sinh chi phí trái phép. |
+| KHÔNG ĐƯỢC | 2. Thông tin định danh cá nhân (PII) thật | Họ tên, số CCCD, email cá nhân, số điện thoại của nhân viên/khách hàng trong kho tài liệu hoặc log chat | Vi phạm bảo mật dữ liệu cá nhân (OWASP LLM02) và chính sách riêng tư. |
+| KHÔNG ĐƯỢC | 3. Tài liệu mật nội bộ chưa được phép | Hợp đồng khách hàng, bảng lương, báo cáo tài chính chưa công bố, tài liệu M&A | Dữ liệu nhạy cảm cấp doanh nghiệp; không được đưa vào công cụ AI công cộng khi chưa có phê duyệt bảo mật. |
+| KHÔNG ĐƯỢC | 4. Nhật ký (log) truy vấn thật nguyên bản | Log ghi lại: `user_id=NV042, email=a@cty.vn, prompt="Lương tháng 12..."` | Chứa đồng thời danh tính người dùng và nội dung truy vấn nhạy cảm thật. |
+| KHÔNG ĐƯỢC | 5. Dữ liệu đánh giá chất lượng gắn user thật | Tập câu hỏi-đáp thực tế lấy từ production có kèm tên phòng ban, tên người hỏi và dữ liệu khách hàng | Có nguy cơ rò rỉ thông tin qua ngữ cảnh hội thoại hoặc lưu vết lịch sử prompt. |
+| HỎI MENTOR / CÓ ĐIỀU KIỆN | 6. Log truy vấn đã ẩn danh (bỏ ID & PII) | Chỉ giữ lại cặp `(query_type="HR_policy", latency_ms=420, faithfulness=0.92)` sau khi xóa sạch `user_id`, tên, email | Điều kiện: Phải xóa hoàn toàn định danh người dùng và từ khóa nhạy cảm trước khi nhờ AI phân tích thống kê lỗi. |
+| HỎI MENTOR / CÓ ĐIỀU KIỆN | 7. Metadata phân quyền (Role / Department tag) | Nhãn nhóm quyền như `role="viewer"`, `department="sales"` dùng để test logic lọc RBAC | Điều kiện: Chỉ dùng để thiết kế/kiểm thử logic gán nhãn; không đính kèm danh sách nhân sự thật thuộc role đó. |
+| HỎI MENTOR / CÓ ĐIỀU KIỆN | 8. Thời gian tạo tài khoản / Thời điểm truy vấn | `created_at="2026-01-15T08:00:00Z"` khi debug lỗi hết hạn phiên hoặc lọc tài liệu theo ngày | Điều kiện: Phải tách khỏi `user_id` và mọi thông tin định danh cá nhân; nếu không chắc mức độ nhạy cảm của dự án thì hỏi lại bộ phận an toàn thông tin/mentor. |
+| HỎI MENTOR / CÓ ĐIỀU KIỆN | 9. Tài liệu thiết kế kiến trúc nội bộ | Sơ đồ luồng RAG nội bộ, cấu trúc bảng DB chính thức của công ty | Chỉ được đưa vào công cụ AI nội bộ/công cụ đã được công ty ký thỏa thuận bảo mật (DPA/Enterprise); không dán lên bản miễn phí công khai. |
+| HỎI MENTOR / CÓ ĐIỀU KIỆN | 10. Mã nguồn module phân quyền / kiểm chứng | File code xử lý JWT hoặc bộ lọc tài liệu nhạy cảm của dự án | Tùy thuộc chính sách công cụ được duyệt; tuyệt đối phải xóa mọi biến môi trường cứng (hardcoded secrets) trước khi hỏi. |
+| ĐƯỢC PHÉP | 11. Dữ liệu giả lập (Mock / Synthetic Data) | Bộ 20 tài liệu quy chế giả định + 10 cặp câu hỏi/đáp giả lập tự tạo để test pipeline RAG & RAGAS | Dữ liệu nhân tạo hoàn toàn, không gắn với cá nhân hay doanh nghiệp thật nào. |
+| ĐƯỢC PHÉP | 12. Kiến thức & tài liệu chuẩn công khai | Tài liệu OWASP LLM Top 10 (2025), tài liệu RAGAS, NIST AI RMF 1.0 | Thông tin công khai rộng rãi, không chứa bí mật doanh nghiệp. |
+| ĐƯỢC PHÉP | 13. Prompt template khung (không kèm dữ liệu thật) | Mẫu system prompt yêu cầu AI trích dẫn `[Nguồn: tên_file, trang]` và từ chối khi không có dữ liệu | Chỉ là cấu trúc câu lệnh điều khiển hành vi mô hình, không chứa thông tin nhạy cảm. |
+| ĐƯỢC PHÉP | 14. Biểu thức chính quy (Regex) ẩn danh hóa | Hỏi AI cách viết regex che số điện thoại, CCCD, email, token dạng `sk-...` trước khi lưu log | Kiến thức lập trình phổ thông, không kèm dữ liệu thật. |
+| ĐƯỢC PHÉP | 15. Cấu trúc schema mẫu đã tổng quát hóa | Schema JSON mẫu `{ "doc_id": "string", "access_level": "enum", "score": "float" }` | Không chứa dữ liệu bản ghi thật hay tên bảng/cột nhạy cảm đặc thù của khách hàng. |
+
+* Ghi chú: Tất cả các mục trong bảng đã được ẩn danh hoàn toàn, không chứa token, khóa API hay thông tin khách hàng thật.
+
+
+--------------------------------------------------------------------------------
+PHẦN 4: BÀI TẬP MỞ RỘNG – HAI CÁCH HỎI, MỘT CÂU HỎI
+--------------------------------------------------------------------------------
+
+Mục tiêu: So sánh độ chính xác khi hỏi cùng một vấn đề về RAGAS metrics theo 2 cách.
+
+* Cách hỏi 1 (Chung chung, thiếu ràng buộc):
+  "Các chỉ số đánh giá RAG trong RAGAS hoạt động thế nào và có cần đáp án mẫu không?"
+  -> Kết quả nhận được: AI trả lời dài dòng, liệt kê nhiều chỉ số và dễ gộp chung rằng RAGAS là framework đánh giá "reference-free" (khiến người đọc hiểu nhầm cả Context Recall cũng không cần đáp án mẫu).
+
+* Cách hỏi 2 (Có vai trò, bối cảnh, ràng buộc rõ ràng, yêu cầu dẫn nguồn):
+  "Bạn là kỹ sư đánh giá chất lượng hệ thống RAG. Hãy giải thích ngắn gọn 3 chỉ số Faithfulness, Answer Relevancy và Context Recall trong thư viện RAGAS (docs.ragas.io). Với mỗi chỉ số, hãy tách riêng thành bảng gồm: (1) Mục tiêu đo, (2) Có bắt buộc cần ground_truth (reference) hay không, (3) Điểm cần lưu ý dễ hiểu nhầm. Nếu không chắc, hãy ghi 'Cần kiểm tra lại docs'."
+  -> Kết quả nhận được: AI tách bạch rõ ràng Faithfulness & Answer Relevancy không cần ground truth, còn Context Recall thì cần; đồng thời nêu rõ lưu ý rằng Faithfulness chỉ đo theo context chứ không đo sự thật tuyệt đối.
+
+* Kết luận so sánh:
+  Prompt có cấu trúc rõ ràng (vai trò + phạm vi cụ thể + định dạng bảng + cho phép nói "không chắc") giúp giảm hẳn tình trạng AI gom chung rồi suy diễn sai.
+
+
+--------------------------------------------------------------------------------
+PHẦN 5: TỰ KIỂM TRA CUỐI TUẦN (LÀM ĐỘC LẬP & ĐỐI CHIẾU ĐÁP ÁN)
+--------------------------------------------------------------------------------
+
+Câu 1. LLM làm việc cốt lõi nào?
+- Bài làm: B. Dự đoán token tiếp theo hợp lý nhất.
+- Đối chiếu đáp án gợi ý (Trang 10): Đáp án B -> ĐÚNG.
+
+Câu 2. Khi hội thoại quá dài, điều gì có thể xảy ra?
+- Bài làm: B. Phần đầu bị cắt hoặc bị bỏ sót, AI có thể quên ràng buộc ban đầu.
+- Đối chiếu đáp án gợi ý (Trang 10): Đáp án B -> ĐÚNG.
+
+Câu 3. Bạn muốn AI giúp debug lỗi xác thực và định dán token API vào hội thoại. Có nên không? Vì sao?
+- Bài làm: Không nên. Vì token là bí mật xác thực; nếu đưa vào hội thoại AI có thể bị lưu vết hoặc lộ ra ngoài. Cần xóa/che token hoặc thay bằng giá trị giả trước khi hỏi.
+- Đối chiếu đáp án gợi ý (Trang 10): Không nên (Token là bí mật; chỉ dán đoạn code đã xóa token hoặc dùng giá trị giả) -> ĐÚNG.
+
+Câu 4. Việc nào phù hợp với nhiệt độ thấp?
+- Bài làm: B. Trích các trường dữ liệu từ một đoạn văn bản.
+- Đối chiếu đáp án gợi ý (Trang 10): Đáp án B -> ĐÚNG.
+
+Câu 5. Sau khi AI trả lời, bước nào không được bỏ qua?
+- Bài làm: Đối chiếu lại từng ý trong câu trả lời của AI với nguồn thật (tài liệu chính thức, mã nguồn, log hoặc chạy thử).
+- Đối chiếu đáp án gợi ý (Trang 10): Đối chiếu với nguồn thật -> ĐÚNG.
+
+
+--------------------------------------------------------------------------------
+PHẦN 6: SỔ GHI CHÚ CÁ NHÂN & CHECKLIST HOÀN THÀNH TUẦN 1
+--------------------------------------------------------------------------------
+
+1. Sổ ghi chú cá nhân:
+- Điều thấy hay: Cách tách nhỏ câu trả lời của AI thành từng phát biểu đơn (atomic claims) rồi đối chiếu từng dòng vừa giúp làm bài tập Tuần 1 chuẩn, vừa chính là nguyên lý cốt lõi của chỉ số Faithfulness trong dự án mình chọn!
+- Điểm cần chuẩn bị cho Tuần 2 ("Prompt & đọc hiểu dự án"): Chuẩn bị sẵn bộ khung prompt (Vai trò - Bối cảnh - Ràng buộc - Định dạng) để thiết kế chi tiết kiến trúc và luồng dữ liệu cho Nền tảng AI tri thức doanh nghiệp.
+
+2. Checklist tự đánh giá Tuần 1:
+[x] Tự cài xong môi trường, không cần mentor làm hộ
+[x] Chọn được đối tượng học đủ độ phức tạp cho 12 tuần
+[x] Nêu được ít nhất 3 giới hạn của LLM (bịa nguồn/hàm, tự tin dù sai, quên ngữ cảnh cũ, không biết dự án riêng)
+[x] Nêu được ít nhất 3 loại dữ liệu cấm đưa vào AI (API key/token, PII khách hàng/nhân sự, dữ liệu production/tài liệu mật chưa duyệt)
+[x] Hoàn thành bảng đối chiếu ít nhất 5 ý với nguồn thật (đã làm 7 ý, có đủ Đúng/Sai/Chưa rõ)
+[x] Hoàn thành bảng "Được / Không được đưa vào AI" ít nhất 5 ví dụ mỗi nhóm (đã làm 15 ví dụ chi tiết kèm điều kiện ẩn danh)
+[x] Hoàn thành bài mở rộng so sánh 2 prompt và 5/5 câu tự kiểm tra
+[x] Không chứa token, dữ liệu khách hàng hay thông tin cá nhân thật trong bài nộp

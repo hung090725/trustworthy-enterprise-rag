@@ -1,0 +1,20 @@
+HƯỚNG DẪN NHÂN VIÊN MỚI (ONBOARDING) - ABC CORPORATION (DỮ LIỆU GIẢ LẬP)
+Mã tài liệu: ABC-ONB-003 | Phiên bản: 1.0 (Mẫu học tập)
+
+1. Chào mừng đến với ABC Corporation
+Tài liệu hướng dẫn này hỗ trợ nhân viên mới làm quen nhanh chóng với môi trường làm việc, công cụ nội bộ và nguyên tắc an toàn thông tin tại doanh nghiệp giả lập ABC Corporation trong 02 tuần đầu tiên.
+
+2. Danh sách công việc tuần đầu tiên (Checklist Ngày 1 – Ngày 5)
+- Ngày 1: Nhận thiết bị làm việc mẫu, kích hoạt tài khoản định danh giả lập (ví dụ: `intern_demo_01@abc-corp.example.com`), thiết lập xác thực hai lớp (2FA) và đổi mật khẩu mặc định.
+- Ngày 2: Cài đặt bộ công cụ phát triển được phê duyệt (Python, Git, trình soạn thảo mã nguồn) và đọc tài liệu kiến trúc tổng quan của dự án được phân công.
+- Ngày 3: Hoàn thành khóa học ngắn về An toàn thông tin và Quy tắc sử dụng công cụ AI nội bộ.
+- Ngày 4: Tham gia buổi giới thiệu quy trình quản lý mã nguồn, đặt câu hỏi với người hướng dẫn giả định và chạy thử dự án mẫu trên máy cục bộ.
+- Ngày 5: Thực hiện bài kiểm tra tổng kết tuần 1 và ghi nhận các điểm cần cải thiện.
+
+3. Nguyên tắc vàng về An toàn thông tin cho nhân viên mới
+- Tuyệt đối không lưu mật khẩu, mã thông báo xác thực (API token) hoặc khóa bí mật vào kho mã nguồn Git hoặc tài liệu chia sẻ công khai.
+- Không sao chép dữ liệu nhạy cảm hay thông tin định danh cá nhân (PII) ra ngoài môi trường được cấp phép.
+- Mọi nghi ngờ về rò rỉ dữ liệu hoặc email giả mạo phải báo ngay cho bộ phận An toàn thông tin qua kênh `sec-demo@abc-corp.example.com`.
+
+4. Đầu mối đồng hành (Giả lập)
+- Người phụ trách hội nhập (Onboarding Buddy): Trần Minh Mẫu (Email giả lập: buddy-demo@abc-corp.example.com, Ext. 301).

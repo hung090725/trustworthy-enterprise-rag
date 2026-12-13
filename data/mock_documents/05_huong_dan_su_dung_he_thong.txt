@@ -1,0 +1,26 @@
+HƯỚNG DẪN SỬ DỤNG HỆ THỐNG TRI THỨC NỘI BỘ - ABC CORPORATION (DỮ LIỆU GIẢ LẬP)
+Mã tài liệu: ABC-SYS-005 | Phiên bản: 1.0 (Mẫu học tập)
+
+1. Giới thiệu hệ thống
+Hệ thống Quản lý Tri thức Nội bộ (ABC Knowledge Portal) là nơi lưu trữ tập trung các quy trình, chính sách và hướng dẫn kỹ thuật của ABC Corporation. Đây cũng là nguồn dữ liệu đầu vào mẫu cho nền tảng Trustworthy Enterprise RAG Platform đang được phát triển.
+
+2. Cấu trúc phân quyền truy cập tài liệu (RBAC giả lập)
+- Nhóm Public Internal: Mọi nhân viên có tài khoản hợp lệ đều xem được (ví dụ: Quy trình làm việc, Hướng dẫn nhân viên mới).
+- Nhóm Department Restricted: Chỉ nhân sự thuộc phòng ban tương ứng mới được phép truy cập (ví dụ: Tài liệu vận hành kỹ thuật chuyên sâu).
+- Nhóm Confidential: Chỉ cấp quản lý được ủy quyền mới có quyền truy xuất; không được đưa vào công cụ AI công cộng.
+
+3. Hướng dẫn nạp tài liệu mới vào phân hệ Ingestion
+Bước 1: Chuẩn bị tài liệu văn bản thuần định dạng `.txt` sử dụng bảng mã UTF-8 để giữ nguyên đầy đủ dấu tiếng Việt.
+Bước 2: Đặt tên file rõ ràng theo quy ước `<so_thu_tu>_<ten_tai_lieu_khong_dau>.txt`, không chứa thông tin cá nhân thật trong nội dung.
+Bước 3: Gửi yêu cầu nạp tài liệu qua giao diện API (`POST /api/v1/ingestion/file` hoặc `POST /api/v1/ingestion/upload`) với cấu hình `chunk_size` và `chunk_overlap` phù hợp.
+Bước 4: Kiểm tra kết quả trả về gồm danh sách các đoạn (chunks) và thông tin metadata (`source_file`, `chunk_index`, `start_position`, `end_position`) để xác nhận không bị mất nội dung tiếng Việt.
+
+4. Khắc phục lỗi thường gặp khi nạp tài liệu
+- Lỗi `404 DOCUMENT_NOT_FOUND`: Kiểm tra lại tên file trong thư mục dữ liệu cấu hình.
+- Lỗi `400 EMPTY_DOCUMENT`: File không có nội dung hoặc chỉ chứa khoảng trắng.
+- Lỗi `415 UNSUPPORTED_FORMAT`: Giai đoạn đầu hệ thống chỉ chấp nhận định dạng `.txt`.
+- Lỗi `422 INVALID_CHUNK_CONFIG`: Kiểm tra điều kiện `chunk_size > 0` và `0 <= chunk_overlap < chunk_size`.
+
+5. Thông tin quản trị hệ thống (Giả lập)
+- Tài khoản quản trị mẫu: `kb_admin_demo`
+- Email liên hệ: kb-admin-demo@abc-corp.example.com (Ext. 505).

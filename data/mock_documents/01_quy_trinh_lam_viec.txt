@@ -1,0 +1,21 @@
+QUY TRÌNH LÀM VIỆC CHUẨN - ABC CORPORATION (DỮ LIỆU GIẢ LẬP)
+Mã tài liệu: ABC-PROC-001 | Phiên bản: 1.0 (Mẫu học tập)
+
+1. Mục tiêu và phạm vi áp dụng
+Tài liệu này mô tả quy trình làm việc tiêu chuẩn áp dụng cho các nhóm kỹ thuật và vận hành tại doanh nghiệp giả lập ABC Corporation. Mục tiêu nhằm đảm bảo mọi nhiệm vụ được theo dõi minh bạch, có kiểm thử và có người kiểm duyệt trước khi phát hành.
+
+2. Giờ làm việc và hình thức phối hợp
+- Giờ làm việc tiêu chuẩn: Thứ Hai đến Thứ Sáu, từ 08:30 đến 17:30 (nghỉ trưa 12:00 – 13:30).
+- Họp đứng đầu ngày (Daily Standup): 09:00 – 09:15 tại kênh nội bộ hoặc phòng họp Alpha.
+- Mỗi thành viên cập nhật 3 nội dung: việc đã hoàn thành hôm qua, kế hoạch hôm nay và các vướng mắc cần hỗ trợ.
+
+3. Quy trình tiếp nhận và xử lý công việc (Workflow 5 bước)
+Bước 1 – Tạo Ticket: Mọi yêu cầu mới hoặc lỗi hệ thống phải được ghi nhận bằng mã ticket (ví dụ: ABC-101) kèm mô tả rõ đầu vào, đầu ra mong đợi và mức độ ưu tiên.
+Bước 2 – Phân tích & Thiết kế: Người phụ trách phân tích yêu cầu, rà soát tài liệu liên quan và xác nhận tiêu chí hoàn thành (Definition of Done) với Trưởng nhóm giả định.
+Bước 3 – Thực hiện & Kiểm thử nội bộ: Tạo nhánh làm việc riêng theo quy ước `feat/<ma-ticket>` hoặc `fix/<ma-ticket>`, viết mã nguồn và chạy toàn bộ bộ kiểm thử đơn vị (unit test) trước khi gửi yêu cầu gộp mã.
+Bước 4 – Đánh giá chéo (Peer Review): Ít nhất một kỹ sư khác kiểm tra logic, bảo mật dữ liệu và chất lượng mã nguồn trước khi phê duyệt.
+Bước 5 – Bàn giao & Đóng Ticket: Cập nhật tài liệu kỹ thuật liên quan và ghi nhận kết quả kiểm thử vào ticket trước khi chuyển trạng thái Hoàn thành.
+
+4. Kênh liên hệ hỗ trợ nội bộ (Giả lập)
+- Điều phối dự án: pmo-demo@abc-corp.example.com (Số máy lẻ nội bộ: Ext. 101).
+- Bộ phận Đảm bảo chất lượng: qa-demo@abc-corp.example.com (Số máy lẻ nội bộ: Ext. 102).

@@ -1,0 +1,58 @@
+"""Custom domain exceptions for the Document Ingestion & Chunking module."""
+
+
+class DocumentIngestionError(Exception):
+    """Base exception for all document ingestion errors."""
+
+    error_code: str = "INGESTION_ERROR"
+    status_code: int = 400
+
+    def __init__(self, message: str, error_code: str | None = None, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.message = message
+        if error_code is not None:
+            self.error_code = error_code
+        if status_code is not None:
+            self.status_code = status_code
+
+
+class DocumentNotFoundError(DocumentIngestionError):
+    """Raised when the target document file does not exist."""
+
+    error_code = "DOCUMENT_NOT_FOUND"
+    status_code = 404
+
+
+class EmptyDocumentError(DocumentIngestionError):
+    """Raised when a document is empty or contains only whitespace."""
+
+    error_code = "EMPTY_DOCUMENT"
+    status_code = 400
+
+
+class UnsupportedFormatError(DocumentIngestionError):
+    """Raised when a document file extension is not supported."""
+
+    error_code = "UNSUPPORTED_FORMAT"
+    status_code = 415
+
+
+class DocumentReadError(DocumentIngestionError):
+    """Raised when reading or decoding a document fails."""
+
+    error_code = "DOCUMENT_READ_ERROR"
+    status_code = 400
+
+
+class InvalidChunkConfigError(DocumentIngestionError):
+    """Raised when chunk_size or chunk_overlap configuration is invalid."""
+
+    error_code = "INVALID_CHUNK_CONFIG"
+    status_code = 422
+
+
+class AccessDeniedPathError(DocumentIngestionError):
+    """Raised when a requested file path escapes the allowed directory."""
+
+    error_code = "ACCESS_DENIED_PATH"
+    status_code = 403

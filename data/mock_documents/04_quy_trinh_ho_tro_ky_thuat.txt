@@ -1,0 +1,24 @@
+QUY TRÌNH HỖ TRỢ KỸ THUẬT (IT HELPDESK) - ABC CORPORATION (DỮ LIỆU GIẢ LẬP)
+Mã tài liệu: ABC-IT-004 | Phiên bản: 1.0 (Mẫu học tập)
+
+1. Mục đích
+Quy định quy trình tiếp nhận, phân loại, xử lý và đóng yêu cầu hỗ trợ kỹ thuật (sự cố phần mềm, quyền truy cập, thiết bị làm việc) tại ABC Corporation.
+
+2. Phân loại mức độ ưu tiên và SLA giả lập
+- Mức P1 (Nghiêm trọng): Hệ thống chính ngừng hoạt động hoặc nghi ngờ sự cố bảo mật. Thời gian phản hồi: trong vòng 15 phút; thời gian khắc phục mục tiêu: 02 giờ.
+- Mức P2 (Cao): Chức năng nghiệp vụ quan trọng bị lỗi nhưng có phương án tạm thời. Thời gian phản hồi: 01 giờ; xử lý trong 04 giờ làm việc.
+- Mức P3 (Trung bình): Lỗi giao diện nhẹ, yêu cầu cấp quyền mới hoặc hỗ trợ cài đặt công cụ. Thời gian phản hồi: 04 giờ; xử lý trong 01 ngày làm việc.
+- Mức P4 (Thấp): Yêu cầu tư vấn, câu hỏi hướng dẫn sử dụng chung. Xử lý trong vòng 02 ngày làm việc.
+
+3. Quy trình gửi yêu cầu hỗ trợ (4 bước)
+Bước 1: Người dùng truy cập cổng IT Service Desk giả lập (`https://helpdesk.abc-corp.example.com`), chọn danh mục sự cố phù hợp.
+Bước 2: Điền đầy đủ thông tin: mô tả hiện tượng, các bước tái hiện lỗi, ảnh chụp màn hình (đã che thông tin nhạy cảm nếu có) và mã thiết bị mẫu (ví dụ: `DEV-LAP-009`).
+Bước 3: Hệ thống tự động cấp mã phiếu hỗ trợ (ví dụ: `INC-2026-0045`) và điều phối tới kỹ thuật viên trực ca.
+Bước 4: Sau khi xử lý xong, kỹ thuật viên ghi rõ nguyên nhân gốc rễ và hướng phòng ngừa; người gửi xác nhận hoạt động bình thường để đóng phiếu.
+
+4. Lưu ý bảo mật khi gửi log lỗi
+Trước khi đính kèm file log cho bộ phận hỗ trợ hoặc công cụ chẩn đoán, người dùng phải xóa hoặc ẩn danh toàn bộ chuỗi xác thực (Bearer token, password, cookie phiên làm việc).
+
+5. Kênh trực kỹ thuật (Giả lập)
+- Email: it-support-demo@abc-corp.example.com
+- Đường dây nóng nội bộ giả lập: 0900-000-004 (Ext. 404).

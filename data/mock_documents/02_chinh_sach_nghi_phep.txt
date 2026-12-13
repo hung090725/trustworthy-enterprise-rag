@@ -1,0 +1,25 @@
+CHÍNH SÁCH NGHỈ PHÉP - ABC CORPORATION (DỮ LIỆU GIẢ LẬP)
+Mã tài liệu: ABC-HR-002 | Phiên bản: 1.0 (Mẫu học tập)
+
+1. Quy định chung về phép năm
+Nhân sự chính thức tại doanh nghiệp giả lập ABC Corporation được hưởng 12 ngày nghỉ phép có lương mỗi năm (tương ứng 1 ngày phép cho mỗi tháng làm việc đủ công). Nhân sự có thâm niên từ đủ 05 năm trở lên được cộng thêm 01 ngày phép cho mỗi 05 năm công tác.
+
+2. Các loại hình nghỉ phép khác
+- Nghỉ ốm có giấy xác nhận y tế: Được giải quyết theo quy định bảo hiểm xã hội và thông báo cho Quản lý trực tiếp trước 09:00 sáng cùng ngày.
+- Nghỉ việc riêng có hưởng lương: Áp dụng theo khung mẫu nội bộ (kết hôn: 03 ngày; việc hiếu gia đình: 03 ngày).
+- Nghỉ không lương: Áp dụng khi đã hết phép năm hoặc có lý do cá nhân đặc biệt được phê duyệt trước.
+
+3. Quy trình đăng ký nghỉ phép trên cổng nội bộ
+Bước 1: Nhân sự đăng nhập cổng Nhân sự giả lập bằng tài khoản mẫu (ví dụ: `demo_staff_01`), chọn mục "Đăng ký nghỉ phép".
+Bước 2: Chọn loại nghỉ phép, thời gian bắt đầu, thời gian kết thúc và ghi rõ người bàn giao công việc trong thời gian vắng mặt.
+Bước 3: Thời hạn gửi đơn trước:
+- Nghỉ từ 01 đến 02 ngày: Gửi đơn tối thiểu trước 24 giờ làm việc.
+- Nghỉ từ 03 ngày trở lên: Gửi đơn tối thiểu trước 05 ngày làm việc để nhóm sắp xếp nhân sự thay thế.
+Bước 4: Quản lý trực tiếp xem xét và phê duyệt trên hệ thống. Đơn chỉ có hiệu lực sau khi trạng thái chuyển sang "Đã phê duyệt".
+
+4. Chuyển phép và thanh toán phép tồn
+Tối đa 03 ngày phép năm chưa sử dụng hết có thể được bảo lưu sang quý I năm kế tiếp theo quy chế giả lập. Sau thời hạn ngày 31/03, số phép bảo lưu chưa dùng sẽ hết hiệu lực.
+
+5. Liên hệ bộ phận Nhân sự (Giả lập)
+- Email hỗ trợ nhân sự: hr-demo@abc-corp.example.com
+- Đường dây nội bộ giả định: 0900-000-002 (Ext. 201).

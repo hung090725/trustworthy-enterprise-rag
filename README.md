@@ -1,104 +1,131 @@
-# Trustworthy Enterprise RAG Platform — Week 1: Document Ingestion & Chunking Module
+# Trustworthy Enterprise RAG Platform
 
-Module đầu tiên trong lộ trình 12 tuần xây dựng nền tảng **Trustworthy Enterprise AI Knowledge Intelligence Platform** (Nền tảng AI tri thức doanh nghiệp có kiểm chứng, bảo mật và đánh giá chất lượng).
-
-## Tóm tắt công việc Tuần 1 đã hoàn thành
-
-- **Chốt đối tượng học (Module):** `Document Ingestion & Chunking Module` (Track: Backend – AI Engineering).
-- **Xây dựng mã nguồn & API chạy thực tế:**
-  - `Document Loader` ([`app/ingestion/loader.py`](app/ingestion/loader.py)): đọc tệp `.txt` UTF-8 (xử lý `utf-8-sig` BOM), kiểm tra tồn tại/rỗng/kích thước/định dạng, thiết kế sẵn `BaseDocumentLoader` & `DocumentLoaderFactory` để mở rộng PDF/DOCX ở các tuần sau.
-  - `Text Cleaner` ([`app/ingestion/cleaner.py`](app/ingestion/cleaner.py)): chuẩn hóa Unicode `NFC` cho tiếng Việt, chuẩn hóa `\r\n`, gộp khoảng trắng thừa và giữ cấu trúc đoạn văn.
-  - `Text Chunker` ([`app/ingestion/chunker.py`](app/ingestion/chunker.py)): chia đoạn có `chunk_size` và `chunk_overlap` cấu hình được qua `.env`, cắt theo ranh giới từ và gắn metadata vị trí (`source_file`, `chunk_index`, `content`, `start_position`, `end_position`).
-  - `FastAPI & Bảo mật` ([`app/api/routes.py`](app/api/routes.py), [`main.py`](main.py)): cung cấp các endpoint `/health`, `/documents`, `/file`, `/upload`, `/text`; chặn Path Traversal (`403`) và trả lỗi cấu trúc chuẩn JSON.
-- **Dữ liệu giả lập:** 5 tài liệu mẫu tiếng Việt của doanh nghiệp giả lập ABC Corporation trong [`data/mock_documents/`](data/mock_documents/) (không chứa dữ liệu thật/bí mật).
-- **Kiểm thử tự động:** `34/34` unit test & API integration test đạt (`python -m pytest -v`) trong [`tests/`](tests/).
-- **Báo cáo & Minh chứng Tuần 1:**
-  - [`reports/week_01/Bao_Cao_Thuc_Hanh_Tuan_1_Kiem_Chung_AI.pdf`](reports/week_01/Bao_Cao_Thuc_Hanh_Tuan_1_Kiem_Chung_AI.pdf) (Bắt buộc 1 – 1 trang A4).
-  - [`reports/week_01/Bang_Phan_Loai_Du_Lieu_AI_Tuan_1.pdf`](reports/week_01/Bang_Phan_Loai_Du_Lieu_AI_Tuan_1.pdf) (Bắt buộc 2 – 1 trang A4).
-  - [`reports/week_01/Phu_Luc_Minh_Chung_Tuan_1.pdf`](reports/week_01/Phu_Luc_Minh_Chung_Tuan_1.pdf) & [`reports/week_01/evidence/`](reports/week_01/evidence/) (4 ảnh chụp minh chứng thực tế).
-  - [`Tuan1_BaiTap_HoanChinh_CoMinhChung_ChuanWord.docx`](Tuan1_BaiTap_HoanChinh_CoMinhChung_ChuanWord.docx) (Bản Word tổng hợp đầy đủ Tuần 1).
-
-> **Lưu ý phạm vi Tuần 1:** Giai đoạn này chỉ tập trung xây dựng và kiểm chứng vững chắc lớp **Document Ingestion & Chunking** (đọc file `.txt` UTF-8, làm sạch văn bản tiếng Việt, chia đoạn có overlap kèm metadata, phục vụ qua FastAPI và kiểm thử bằng Pytest). Các thành phần Embedding, Vector DB, Reranking, LLM Generation, Agent chưa triển khai ở tuần này.
+> **Nền tảng AI tri thức doanh nghiệp có kiểm chứng, bảo mật và đánh giá chất lượng**  
+> Lộ trình thực tập **AI Engineering (12 Tuần)** · Track: **Backend – AI Engineering** · Ngôn ngữ: **Python 3.11+ / FastAPI / Pydantic / Pytest**
 
 ---
 
-## 1. Cấu trúc thư mục dự án
+## Tổng quan dự án
+
+**Trustworthy Enterprise RAG Platform** hướng tới xây dựng hệ thống tri thức doanh nghiệp (Enterprise Knowledge Intelligence) đảm bảo 4 trụ cột: **trích xuất tri thức chính xác (Grounded RAG)**, **kiểm soát ranh giới an toàn dữ liệu (Security & Privacy)**, **hạn chế ảo giác AI (Anti-Hallucination)** và **khả năng kiểm chứng mã nguồn (Verifiability)**.
+
+Hiện tại, dự án đã hoàn thiện **Giai đoạn Tuần 1 & Tuần 2** trên đối tượng học trọng tâm là **`Document Ingestion & Chunking Module`** — lớp nền tảng chịu trách nhiệm tiếp nhận tài liệu `.txt`, làm sạch tiếng Việt chuẩn Unicode NFC, chia đoạn có chồng lấn (`chunk_overlap`) kèm metadata vị trí chính xác và phục vụ qua REST API với đầy đủ test tự động và hồ sơ kiểm chứng mã nguồn.
+
+### Tiến độ lộ trình 12 tuần
+
+| Giai đoạn | Trọng tâm kỹ thuật | Trạng thái | Tài liệu / Minh chứng |
+|---|---|---|---|
+| **Tuần 1** | Khởi tạo **Document Ingestion & Chunking Module** (FastAPI + Pytest), dữ liệu giả lập ABC Corporation, kiểm chứng 5 nhận định AI & bảng phân loại an toàn dữ liệu | Hoàn thành (`34/34` tests pass) | [`reports/week_01/`](reports/week_01/) · [`docs/week1_ai_verification.md`](docs/week1_ai_verification.md) |
+| **Tuần 2** | Chuẩn hóa **System Rules**, dựng **Module Map & Glossary**, thực hành 3 cấp độ Prompt, đọc hiểu 3 lượt + kiểm chứng chéo 3 cách, vẽ **Flowchart gắn thẻ `[file:dòng]`** & hoàn thiện **Bộ 5 Prompt mẫu** | Hoàn thành (`Word .docx` + live probe) | [`reports/week_02/`](reports/week_02/) · [`docs/week2/`](docs/week2/) |
+| **Tuần 3–12** | Context Engineering & Agent Skills, mở rộng PDF/DOCX, Embedding, Vector DB, Reranking, Grounded LLM Generation & Evaluation | Đang lên kế hoạch | [`docs/week1_scope.md`](docs/week1_scope.md) |
+
+---
+
+## Kiến trúc & Chức năng đã triển khai
+
+Luồng xử lý dữ liệu xuyên suốt từ API đến dữ liệu đầu ra:
+
+```text
+HTTP Request (FastAPI Routes)
+   │
+   ▼
+[1] Document Loader   ──► Kiểm tra Path Traversal (nếu đọc từ DATA_DIR), đuôi .txt,
+   │                      giới hạn dung lượng (mặc định 5 MB), rỗng & giải mã utf-8-sig
+   ▼
+[2] Text Cleaner      ──► Chuẩn hóa Unicode NFC (tiếng Việt), thống nhất xuống dòng LF,
+   │                      thu gọn khoảng trắng thừa & giới hạn tối đa 1 dòng trống liên tiếp
+   ▼
+[3] Text Chunker      ──► Kiểm tra chunk_size / chunk_overlap, cắt đoạn tôn trọng ranh giới từ,
+   │                      gắn metadata: source_file, chunk_index, content, start_position, end_position
+   ▼
+IngestResponse (JSON) / ErrorResponse (400 · 403 · 404 · 415 · 422)
+```
+
+### Điểm nhấn kỹ thuật & Bảo mật
+- **Kiến trúc tách lớp rõ ràng:** Tách biệt `API` ([`app/api/`](app/api/)), `Pipeline & Ingestion Core` ([`app/ingestion/`](app/ingestion/)) và `Configuration & Exceptions` ([`app/core/`](app/core/)).
+- **Thiết kế sẵn sàng mở rộng:** `BaseDocumentLoader` và `DocumentLoaderFactory` trong [`app/ingestion/loader.py`](app/ingestion/loader.py) cho phép bổ sung parser `.pdf`, `.docx` ở các tuần sau mà không phá vỡ luồng `IngestionPipeline`.
+- **Kiểm soát an toàn đầu vào:** Chặn tấn công Path Traversal (`../`) qua `_resolve_safe_document_path()` trả HTTP `403`, kiểm tra định dạng được phép trả HTTP `415`, validate kích thước tối đa (`MAX_FILE_SIZE_BYTES`), tách cấu hình khỏi mã nguồn qua `.env`.
+- **Không dùng dữ liệu thật / không lộ bí mật:** Toàn bộ thử nghiệm dùng 5 tài liệu giả lập của doanh nghiệp **ABC Corporation** trong [`data/mock_documents/`](data/mock_documents/).
+
+---
+
+## Cấu trúc thư mục
 
 ```text
 .
 ├── app/
-│   ├── __init__.py
 │   ├── api/
-│   │   ├── __init__.py
-│   │   ├── routes.py          # Các endpoint FastAPI cho ingestion
-│   │   └── schemas.py         # Pydantic request/response & error schemas
+│   │   ├── routes.py              # Endpoints: /documents, /file, /upload, /text
+│   │   └── schemas.py             # Pydantic schemas cho Request, Response, ChunkMetadata, Error
 │   ├── core/
-│   │   ├── __init__.py
-│   │   ├── config.py          # Cấu hình đọc từ .env (không hardcode bí mật)
-│   │   └── exceptions.py      # Các custom exception theo nghiệp vụ
+│   │   ├── config.py              # Settings đọc từ biến môi trường / .env (frozen dataclass)
+│   │   └── exceptions.py          # Hệ thống Exception nghiệp vụ ánh xạ HTTP status code
 │   └── ingestion/
-│       ├── __init__.py
-│       ├── loader.py          # BaseDocumentLoader (mở rộng PDF/DOCX sau), TextDocumentLoader
-│       ├── cleaner.py         # Chuẩn hóa Unicode NFC, khoảng trắng, xuống dòng
-│       ├── chunker.py         # Chia đoạn với overlap & metadata vị trí chính xác
-│       └── pipeline.py        # Điều phối Loader -> Cleaner -> Chunker
+│       ├── loader.py              # BaseDocumentLoader, TextDocumentLoader, DocumentLoaderFactory
+│       ├── cleaner.py             # clean_text(): chuẩn hóa Unicode NFC tiếng Việt & khoảng trắng
+│       ├── chunker.py             # chunk_text(): chia đoạn theo ranh giới từ kèm overlap & offset
+│       └── pipeline.py            # IngestionPipeline điều phối Loader -> Cleaner -> Chunker
 ├── data/
-│   └── mock_documents/        # 5 tài liệu giả lập của ABC Corporation
+│   └── mock_documents/            # 5 tài liệu giả lập nghiệp vụ ABC Corporation (.txt)
 ├── docs/
-│   ├── architecture.md
-│   ├── data_flow.md
-│   ├── week1_scope.md
-│   ├── week1_ai_verification.md
-│   └── data_classification.md
+│   ├── ai_engineer_rules.md       # Quy tắc làm việc AI Engineer tích hợp Tuần 1 & Tuần 2
+│   ├── architecture.md            # Tài liệu kiến trúc hệ thống
+│   ├── data_classification.md     # Bảng phân loại an toàn dữ liệu AI (dự thảo học tập)
+│   ├── data_flow.md               # Luồng xử lý dữ liệu chi tiết
+│   ├── module_map.md              # Bản đồ 13 file module & Bảng 8 thuật ngữ cốt lõi
+│   ├── week1_ai_verification.md   # Bảng kiểm chứng 5 nhận định AI ở Tuần 1
+│   ├── week1_scope.md             # Phạm vi, đầu vào/đầu ra và giới hạn Tuần 1
+│   └── week2/
+│       ├── Bo_5_Prompt_Mau_Tuan2.md
+│       └── So_Do_Luong_Chuc_Nang_Tuan2.md
+├── reports/
+│   ├── week_01/                   # Báo cáo Word/PDF & 5 ảnh minh chứng Tuần 1
+│   └── week_02/                   # Hồ sơ Word (.docx) & 2 ảnh minh chứng Tuần 2
 ├── tests/
-│   ├── test_loader.py
-│   ├── test_cleaner.py
-│   ├── test_chunker.py
-│   └── test_api.py
-├── main.py                    # Entry point khởi chạy FastAPI
-├── requirements.txt
-├── .env.example
+│   ├── test_api.py                # Kiểm thử API FastAPI & trường hợp lỗi HTTP
+│   ├── test_chunker.py            # Kiểm thử logic chunking, overlap, vị trí & validation
+│   ├── test_cleaner.py            # Kiểm thử chuẩn hóa NFC & khoảng trắng
+│   └── test_loader.py             # Kiểm thử đọc UTF-8-SIG, BOM, file rỗng & kiểm tra định dạng
+├── main.py                        # Entry point FastAPI & exception handlers toàn cục
+├── requirements.txt               # Thư viện phụ thuộc Python
+├── .env.example                   # Mẫu biến môi trường (không chứa bí mật)
 └── .gitignore
 ```
 
 ---
 
-## 2. Yêu cầu môi trường & Cài đặt
+## Cài đặt & Khởi chạy nhanh (Quickstart)
 
-- Python `3.11+`
-- Tạo file cấu hình cục bộ từ mẫu (không chứa bí mật thật):
+### 1. Yêu cầu & Cài đặt phụ thuộc
+- Python **3.11+**
 
 ```powershell
 Copy-Item .env.example .env
 pip install -r requirements.txt
 ```
 
----
-
-## 3. Cách chạy Backend API
-
-Khởi động FastAPI server bằng `uvicorn`:
+### 2. Khởi chạy FastAPI Server
 
 ```powershell
 python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-Sau khi chạy thành công, truy cập tài liệu API tương tác:
+Tài liệu API tương tác sau khi khởi chạy:
 - **Swagger UI:** `http://127.0.0.1:8000/docs`
 - **ReDoc:** `http://127.0.0.1:8000/redoc`
-- **Health check:** `GET http://127.0.0.1:8000/health`
+- **Health Check:** `GET http://127.0.0.1:8000/health`
 
-### Các endpoint chính
+### 3. Danh sách Endpoint
 
-| Method | Endpoint | Mô tả |
-|--------|----------|-------|
-| `GET` | `/health` | Kiểm tra trạng thái hoạt động của service |
-| `GET` | `/api/v1/ingestion/documents` | Liệt kê các file `.txt` hợp lệ trong `DATA_DIR` |
-| `POST` | `/api/v1/ingestion/file` | Đọc, làm sạch và chia đoạn một file trong `DATA_DIR` |
-| `POST` | `/api/v1/ingestion/upload` | Tải lên file `.txt` qua `multipart/form-data` để xử lý |
-| `POST` | `/api/v1/ingestion/text` | Làm sạch và chia đoạn trực tiếp chuỗi văn bản đầu vào |
+| Method | Endpoint | Chức năng | Mã lỗi nghiệp vụ chính |
+|---|---|---|---|
+| `GET` | `/health` | Kiểm tra trạng thái hoạt động của dịch vụ | — |
+| `GET` | `/api/v1/ingestion/documents` | Liệt kê danh sách file `.txt` trong `DATA_DIR` | `400` |
+| `POST` | `/api/v1/ingestion/file` | Nạp và chia đoạn file từ `DATA_DIR` | `400`, `403`, `404`, `415`, `422` |
+| `POST` | `/api/v1/ingestion/upload` | Tải file `.txt` (`multipart/form-data`) để xử lý | `400`, `415`, `422` |
+| `POST` | `/api/v1/ingestion/text` | Làm sạch và chia đoạn chuỗi văn bản thô gửi trực tiếp | `400`, `422` |
 
-### Ví dụ gọi API bằng PowerShell (`Invoke-RestMethod`)
+#### Ví dụ gọi API bằng PowerShell (`Invoke-RestMethod`)
 
 ```powershell
 $body = '{"file_path":"01_quy_trinh_lam_viec.txt","chunk_size":400,"chunk_overlap":80}'
@@ -108,20 +135,34 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/ingestion/file 
 
 ---
 
-## 4. Cách chạy kiểm thử (Pytest)
+## Kiểm thử (Testing)
 
-Chạy toàn bộ bộ kiểm thử đơn vị và kiểm thử API:
+Chạy toàn bộ `34` unit test và API integration test bằng Pytest:
 
 ```powershell
 python -m pytest -v
 ```
 
+Bộ kiểm thử bao phủ:
+- [`tests/test_loader.py`](tests/test_loader.py): Đọc tệp tiếng Việt UTF-8 / UTF-8-SIG BOM, tệp không tồn tại, tệp rỗng, tệp vượt kích thước, định dạng ngoài `.txt`.
+- [`tests/test_cleaner.py`](tests/test_cleaner.py): Chuẩn hóa NFD → NFC, thống nhất CRLF/LF, xử lý khoảng trắng và dòng trống liên tiếp.
+- [`tests/test_chunker.py`](tests/test_chunker.py): Chia đoạn văn bản dài/ngắn, chồng lấn (`overlap`), cắt theo ranh giới từ, validate tham số `chunk_size`/`chunk_overlap` và bảo toàn độ chính xác vị trí `start_position`/`end_position`.
+- [`tests/test_api.py`](tests/test_api.py): Kiểm thử toàn bộ các endpoint `/health`, `/documents`, `/file`, `/upload`, `/text` cùng kịch bản chặn Path Traversal (`403`) và lỗi định dạng (`415`).
+
 ---
 
-## 5. Tài liệu đi kèm
+## Hồ sơ bàn giao & Tài liệu chuyên môn
 
-- Kiến trúc hệ thống: [docs/architecture.md](docs/architecture.md)
-- Luồng xử lý dữ liệu: [docs/data_flow.md](docs/data_flow.md)
-- Phạm vi Tuần 1: [docs/week1_scope.md](docs/week1_scope.md)
-- Nhật ký kiểm chứng AI với mã nguồn: [docs/week1_ai_verification.md](docs/week1_ai_verification.md)
-- Bảng phân loại an toàn dữ liệu (dự thảo): [docs/data_classification.md](docs/data_classification.md)
+### Tuần 2 — Đọc hiểu mã nguồn, kiểm chứng & thiết kế Prompt
+- **Tổng hợp đầy đủ (Word):** [`reports/week_02/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_2.docx`](reports/week_02/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_2.docx)
+- **Bài tập Bắt buộc 1 (Word):** [`reports/week_02/Bo_5_Prompt_Mau_Tuan_2.docx`](reports/week_02/Bo_5_Prompt_Mau_Tuan_2.docx) · [Bản Markdown](docs/week2/Bo_5_Prompt_Mau_Tuan2.md)
+- **Bài tập Bắt buộc 2 (Word):** [`reports/week_02/So_Do_Luong_Chuc_Nang_Tuan_2.docx`](reports/week_02/So_Do_Luong_Chuc_Nang_Tuan_2.docx) · [Bản Markdown](docs/week2/So_Do_Luong_Chuc_Nang_Tuan2.md)
+- **Chỉ mục báo cáo Tuần 2 & Minh chứng:** [`reports/week_02/README.md`](reports/week_02/README.md)
+- **Tài liệu nền tảng áp dụng xuyên suốt:** [`docs/ai_engineer_rules.md`](docs/ai_engineer_rules.md) · [`docs/module_map.md`](docs/module_map.md)
+
+### Tuần 1 — Xây dựng Module & Kiểm chứng độ chính xác AI
+- **Chỉ mục báo cáo Tuần 1:** [`reports/week_01/README.md`](reports/week_01/README.md)
+- **Báo cáo Bắt buộc 1 (Kiểm chứng AI):** [`reports/week_01/Bao_Cao_Thuc_Hanh_Tuan_1_Kiem_Chung_AI.docx`](reports/week_01/Bao_Cao_Thuc_Hanh_Tuan_1_Kiem_Chung_AI.docx) · [PDF](reports/week_01/Bao_Cao_Thuc_Hanh_Tuan_1_Kiem_Chung_AI.pdf)
+- **Báo cáo Bắt buộc 2 (Phân loại dữ liệu AI):** [`reports/week_01/Bang_Phan_Loai_Du_Lieu_AI_Tuan_1.docx`](reports/week_01/Bang_Phan_Loai_Du_Lieu_AI_Tuan_1.docx) · [PDF](reports/week_01/Bang_Phan_Loai_Du_Lieu_AI_Tuan_1.pdf)
+- **Phụ lục minh chứng:** [`reports/week_01/Phu_Luc_Minh_Chung_Tuan_1.docx`](reports/week_01/Phu_Luc_Minh_Chung_Tuan_1.docx) · [PDF](reports/week_01/Phu_Luc_Minh_Chung_Tuan_1.pdf)
+- **Tài liệu kỹ thuật gốc:** [`docs/architecture.md`](docs/architecture.md) · [`docs/data_flow.md`](docs/data_flow.md) · [`docs/week1_scope.md`](docs/week1_scope.md) · [`docs/week1_ai_verification.md`](docs/week1_ai_verification.md) · [`docs/data_classification.md`](docs/data_classification.md)

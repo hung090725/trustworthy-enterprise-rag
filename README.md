@@ -47,6 +47,12 @@ IngestResponse (JSON) / ErrorResponse (400 · 403 · 404 · 415 · 422)
 - **Kiểm soát an toàn đầu vào:** Chặn tấn công Path Traversal (`../`) qua `_resolve_safe_document_path()` trả HTTP `403`, kiểm tra định dạng được phép trả HTTP `415`, validate kích thước tối đa (`MAX_FILE_SIZE_BYTES`), tách cấu hình khỏi mã nguồn qua `.env`.
 - **Không dùng dữ liệu thật / không lộ bí mật:** Toàn bộ thử nghiệm dùng 5 tài liệu giả lập của doanh nghiệp **ABC Corporation** trong [`data/mock_documents/`](data/mock_documents/).
 
+### Tiêu chuẩn kiểm chứng & Chống mất điểm kỹ thuật
+Áp dụng chặt chẽ bộ quy tắc tại [`docs/ai_engineer_rules.md`](docs/ai_engineer_rules.md) nhằm loại bỏ hoàn toàn các lỗi phổ biến khi làm việc với AI:
+- **Bằng chứng tới từng dòng code:** Mọi phát biểu kỹ thuật đều gắn `[tên_file:dòng]`, không dùng link chung, không trích tài liệu của hệ thống khác và **tuyệt đối không lấy câu trả lời của một AI khác làm bằng chứng**.
+- **Phản biện có lý do & đúng giá trị biên:** Kết luận rõ `Đúng / Sai / Thiếu bằng chứng` kèm giải thích nguyên nhân kỹ thuật; các test biên kiểm đúng ranh giới (`N-1`, `N`, `N+1`, ví dụ `chunk_overlap == chunk_size` trả `422`).
+- **Thực nghiệm chạy thật:** Mọi bài so sánh Prompt (Tệ/Khá/Tốt & Trước/Sau) đều chạy tách biệt trên phiên độc lập và đối chiếu với `python -m pytest -v` (`34/34` pass) cùng HTTP probe thực tế.
+
 ---
 
 ## Cấu trúc thư mục

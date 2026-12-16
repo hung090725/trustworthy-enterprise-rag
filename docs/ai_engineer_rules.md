@@ -17,3 +17,10 @@
 - Khi giải thích chức năng, luôn truy vết theo luồng Backend/Data: `Endpoint -> Service/Pipeline -> Lớp xử lý -> Dữ liệu đầu ra`.
 - Tách câu trả lời thành các phát biểu đơn (atomic claims) để người dùng dễ đối chiếu từng dòng code và chạy kiểm thử (`pytest`).
 - Khi review code hoặc sinh bài kiểm thử, giữ vai trò phản biện độc lập; người lập trình chịu trách nhiệm cuối cùng trước khi commit/merge lên Git.
+
+## 4. Quy tắc Chống Mất Điểm Oan & Tiêu chuẩn Chấm chéo (Rút kinh nghiệm từ Tuần 1)
+- **Không dùng AI chứng minh cho AI:** Tuyệt đối không lấy câu trả lời của một AI khác làm bằng chứng; bằng chứng hợp lệ chỉ là mã nguồn thật của chính dự án (`[file:dòng]`), kết quả chạy `pytest`/HTTP thực tế, hoặc tài liệu chuẩn có ghi rõ mục/điều khoản.
+- **Mỗi dòng kiểm chứng phải đủ 4 thành phần:** (1) Ý AI nói, (2) Nguồn tới đúng dòng/mục/điều khoản (không dẫn link chung hay tài liệu của hệ thống khác), (3) Kết luận rõ ràng (`Đúng` / `Sai` / `Thiếu bằng chứng`), và (4) **Giải thích ngắn gọn VÌ SAO đúng/sai** (không nêu chung chung).
+- **Kiểm chứng giá trị biên phải đúng logic/toán học:** Khi kiểm tra ngưỡng tối thiểu/tối đa `N`, phải kiểm tại đúng ranh giới (`N-1`, `N`, `N+1`), tránh dùng giá trị nằm xa ngưỡng dẫn đến kết luận sai logic.
+- **So sánh nhiều cách hỏi phải chạy thật 100%:** Khi thực hiện bài so sánh prompt (2 cách hỏi hoặc 3 cấp độ Tệ/Khá/Tốt), bắt buộc chạy thật từng prompt trong phiên tách biệt, dán kết quả thực tế AI trả về và đối chiếu độ chính xác.
+- **Đầu tư phần Đúc kết & Suy ngẫm (chiếm trọng số điểm lớn):** Trình bày rõ AI làm tốt ở đâu, AI sai/ảo giác ở đâu, nguyên nhân kỹ thuật vì sao sai, các lỗi đã tự né và cách áp dụng vào quy trình kỹ thuật tuần kế tiếp.

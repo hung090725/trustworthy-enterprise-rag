@@ -16,6 +16,8 @@ Thư mục này chứa toàn bộ tài liệu Word (`.docx`) và hình ảnh min
 
 - [`evidence/ev_w2_01_flowchart.png`](./evidence/ev_w2_01_flowchart.png): Sơ đồ luồng `POST /api/v1/ingestion/upload` gắn thẻ kiểm chứng `[file:dòng]` và 8 nhánh ngoại lệ HTTP.
 - [`evidence/ev_w2_02_live_probe_and_pytest.png`](./evidence/ev_w2_02_live_probe_and_pytest.png): Kết quả chạy `python -m pytest -v` (`34 passed`) và kiểm thử HTTP thực tế trên FastAPI (`415`, `400`, `400`, `403`, `200`).
+- [`evidence/ev_w2_03_code_lines_audit.png`](./evidence/ev_w2_03_code_lines_audit.png): Ảnh trích xuất đối chiếu trực tiếp mã nguồn thật (`routes.py`, `pipeline.py`, `chunker.py`, `cleaner.py`, `main.py`) kèm số dòng chính xác (Cách 1).
+- [`evidence/ev_w2_04_prompt_comparison_and_crosscheck.png`](./evidence/ev_w2_04_prompt_comparison_and_crosscheck.png): Minh chứng chạy tách biệt 3 cấp độ Prompt (Bước 1) và kết quả Hỏi chéo QA độc lập (Cách 3).
 
 ## Tài Liệu Markdown Liên Quan
 

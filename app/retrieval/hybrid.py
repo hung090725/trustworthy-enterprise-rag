@@ -9,6 +9,42 @@ import unicodedata
 from app.core.security import AuthenticatedUser, can_access_document
 
 _TOKEN_RE = re.compile(r"\w+", flags=re.UNICODE)
+_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "của",
+        "và",
+        "là",
+        "các",
+        "cho",
+        "tại",
+        "trong",
+        "khi",
+        "có",
+        "được",
+        "về",
+        "bao",
+        "nhiêu",
+        "nào",
+        "gì",
+        "thế",
+        "mấy",
+        "hay",
+        "hoặc",
+        "với",
+        "từ",
+        "đến",
+        "này",
+        "đó",
+        "những",
+        "một",
+        "the",
+        "and",
+        "for",
+        "with",
+        "that",
+        "this",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -42,7 +78,11 @@ class RetrievedEvidence:
 
 def _tokenize_vi(text: str) -> set[str]:
     normalized = unicodedata.normalize("NFC", text).lower()
-    return {tok for tok in _TOKEN_RE.findall(normalized) if len(tok) >= 2}
+    return {
+        tok
+        for tok in _TOKEN_RE.findall(normalized)
+        if len(tok) >= 2 and tok not in _STOPWORDS
+    }
 
 
 def cosine_similarity(vec_a: Sequence[float], vec_b: Sequence[float]) -> float:

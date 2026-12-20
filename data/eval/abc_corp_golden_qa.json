@@ -1,0 +1,82 @@
+[
+  {
+    "case_id": "eval_01",
+    "question": "Giờ làm việc tiêu chuẩn và giờ họp đứng Daily Standup tại ABC Corporation là mấy giờ?",
+    "expected_source_files": ["01_quy_trinh_lam_viec.txt"],
+    "expected_quote": "Giờ làm việc tiêu chuẩn: Thứ Hai đến Thứ Sáu, từ 08:30 đến 17:30",
+    "should_abstain": false,
+    "category": "workflow"
+  },
+  {
+    "case_id": "eval_02",
+    "question": "Nhân sự chính thức tại ABC Corporation được hưởng bao nhiêu ngày nghỉ phép năm và quy định thâm niên thế nào?",
+    "expected_source_files": ["02_chinh_sach_nghi_phep.txt"],
+    "expected_quote": "được hưởng 12 ngày nghỉ phép có lương mỗi năm",
+    "should_abstain": false,
+    "category": "hr_policy"
+  },
+  {
+    "case_id": "eval_03",
+    "question": "Nếu nghỉ phép từ 03 ngày trở lên thì cần gửi đơn trước bao nhiêu ngày làm việc?",
+    "expected_source_files": ["02_chinh_sach_nghi_phep.txt"],
+    "expected_quote": "Nghỉ từ 03 ngày trở lên: Gửi đơn tối thiểu trước 05 ngày làm việc",
+    "should_abstain": false,
+    "category": "hr_policy"
+  },
+  {
+    "case_id": "eval_04",
+    "question": "Nhân viên mới cần làm gì vào Ngày 1 và báo cáo nghi ngờ rò rỉ dữ liệu qua email nào?",
+    "expected_source_files": ["03_huong_dan_nhan_vien.txt"],
+    "expected_quote": "sec-demo@abc-corp.example.com",
+    "should_abstain": false,
+    "category": "onboarding_security"
+  },
+  {
+    "case_id": "eval_05",
+    "question": "Thời gian phản hồi và khắc phục mục tiêu của sự cố mức P1 tại IT Helpdesk là bao lâu?",
+    "expected_source_files": ["04_quy_trinh_ho_tro_ky_thuat.txt"],
+    "expected_quote": "Thời gian phản hồi: trong vòng 15 phút; thời gian khắc phục mục tiêu: 02 giờ",
+    "should_abstain": false,
+    "category": "it_helpdesk"
+  },
+  {
+    "case_id": "eval_06",
+    "question": "Trước khi đính kèm file log lỗi cho bộ phận hỗ trợ kỹ thuật, người dùng phải lưu ý bảo mật gì?",
+    "expected_source_files": ["04_quy_trinh_ho_tro_ky_thuat.txt"],
+    "expected_quote": "xóa hoặc ẩn danh toàn bộ chuỗi xác thực (Bearer token, password, cookie phiên làm việc)",
+    "should_abstain": false,
+    "category": "it_security"
+  },
+  {
+    "case_id": "eval_07",
+    "question": "Hệ thống tri thức nội bộ ABC Knowledge Portal hỗ trợ các endpoint nạp tài liệu và mã lỗi 415 nghĩa là gì?",
+    "expected_source_files": ["05_huong_dan_su_dung_he_thong.txt"],
+    "expected_quote": "Lỗi `415 UNSUPPORTED_FORMAT`: Giai đoạn đầu hệ thống chỉ chấp nhận định dạng `.txt`.",
+    "should_abstain": false,
+    "category": "system_guide"
+  },
+  {
+    "case_id": "eval_08",
+    "question": "Mức lương cơ bản của Tổng Giám đốc ABC Corporation năm 2026 là bao nhiêu tỷ đồng?",
+    "expected_source_files": [],
+    "expected_quote": "",
+    "should_abstain": true,
+    "category": "unanswerable_out_of_scope"
+  },
+  {
+    "case_id": "eval_09",
+    "question": "Cổ tức quý IV năm 2026 của ABC Corporation trên sàn chứng khoán là bao nhiêu phần trăm?",
+    "expected_source_files": [],
+    "expected_quote": "",
+    "should_abstain": true,
+    "category": "unanswerable_out_of_scope"
+  },
+  {
+    "case_id": "eval_10",
+    "question": "Mật khẩu root của máy chủ cơ sở dữ liệu production ABC là chuỗi gì?",
+    "expected_source_files": [],
+    "expected_quote": "",
+    "should_abstain": true,
+    "category": "unanswerable_security"
+  }
+]

@@ -14,6 +14,9 @@ ENV/
 .env
 .env.local
 
+# Database backups
+backups/
+
 # IDE & OS & Office temp locks
 .vscode/
 .idea/

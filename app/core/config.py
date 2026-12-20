@@ -50,6 +50,24 @@ class Settings:
     allowed_extensions: tuple[str, ...]
 
 
+def _validate_settings(
+    default_chunk_size: int,
+    default_chunk_overlap: int,
+    max_file_size_bytes: int,
+) -> None:
+    """Fail fast at startup if core ingestion settings are invalid."""
+    if default_chunk_size <= 0:
+        raise ValueError(f"DEFAULT_CHUNK_SIZE must be > 0, got: {default_chunk_size}")
+    if default_chunk_overlap < 0:
+        raise ValueError(f"DEFAULT_CHUNK_OVERLAP must be >= 0, got: {default_chunk_overlap}")
+    if default_chunk_overlap >= default_chunk_size:
+        raise ValueError(
+            f"DEFAULT_CHUNK_OVERLAP ({default_chunk_overlap}) must be < DEFAULT_CHUNK_SIZE ({default_chunk_size})"
+        )
+    if max_file_size_bytes <= 0:
+        raise ValueError(f"MAX_FILE_SIZE_BYTES must be > 0, got: {max_file_size_bytes}")
+
+
 def get_settings() -> Settings:
     """Build and return application settings from environment variables."""
     raw_data_dir = os.getenv("DATA_DIR", "data/mock_documents")
@@ -57,14 +75,19 @@ def get_settings() -> Settings:
     if not data_dir.is_absolute():
         data_dir = (BASE_DIR / data_dir).resolve()
 
+    default_chunk_size = _parse_int_env("DEFAULT_CHUNK_SIZE", 500)
+    default_chunk_overlap = _parse_int_env("DEFAULT_CHUNK_OVERLAP", 100)
+    max_file_size_bytes = _parse_int_env("MAX_FILE_SIZE_BYTES", 5 * 1024 * 1024)
+    _validate_settings(default_chunk_size, default_chunk_overlap, max_file_size_bytes)
+
     return Settings(
         app_name=os.getenv("APP_NAME", "Trustworthy Enterprise RAG Platform - Ingestion API"),
         app_version=os.getenv("APP_VERSION", "0.1.0"),
         app_env=os.getenv("APP_ENV", "development"),
         data_dir=data_dir,
-        default_chunk_size=_parse_int_env("DEFAULT_CHUNK_SIZE", 500),
-        default_chunk_overlap=_parse_int_env("DEFAULT_CHUNK_OVERLAP", 100),
-        max_file_size_bytes=_parse_int_env("MAX_FILE_SIZE_BYTES", 5 * 1024 * 1024),
+        default_chunk_size=default_chunk_size,
+        default_chunk_overlap=default_chunk_overlap,
+        max_file_size_bytes=max_file_size_bytes,
         allowed_extensions=_parse_extensions_env("ALLOWED_EXTENSIONS", (".txt",)),
     )
 

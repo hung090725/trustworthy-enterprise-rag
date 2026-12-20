@@ -44,6 +44,13 @@ class DocumentReadError(DocumentIngestionError):
     status_code = 400
 
 
+class PayloadTooLargeError(DocumentReadError):
+    """Raised when an uploaded file or inline payload exceeds the maximum allowed size."""
+
+    error_code = "PAYLOAD_TOO_LARGE"
+    status_code = 413
+
+
 class InvalidChunkConfigError(DocumentIngestionError):
     """Raised when chunk_size or chunk_overlap configuration is invalid."""
 

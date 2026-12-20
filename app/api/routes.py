@@ -17,12 +17,14 @@ from app.core.exceptions import (
     AccessDeniedPathError,
     DocumentReadError,
     EmptyDocumentError,
+    PayloadTooLargeError,
     UnsupportedFormatError,
 )
 from app.ingestion.chunker import validate_chunk_config
 from app.ingestion.pipeline import IngestionPipeline, IngestionResult
 
 router = APIRouter(prefix="/api/v1/ingestion", tags=["Document Ingestion"])
+_UPLOAD_READ_CHUNK_BYTES = 64 * 1024  # 64 KB streaming buffer to avoid unbounded RAM spikes
 
 
 def _to_ingest_response(result: IngestionResult) -> IngestResponse:
@@ -48,16 +50,36 @@ def _to_ingest_response(result: IngestionResult) -> IngestResponse:
 
 
 def _resolve_safe_document_path(raw_file_path: str, allowed_dir: Path) -> Path:
-    """Resolve requested path inside allowed_dir to prevent path traversal attacks."""
+    """Resolve requested path strictly inside allowed_dir to prevent path traversal attacks."""
+    if "\x00" in raw_file_path or not raw_file_path.strip():
+        raise AccessDeniedPathError("Invalid document path.")
+
     base_dir = allowed_dir.resolve()
     requested = Path(raw_file_path)
     candidate = requested.resolve() if requested.is_absolute() else (base_dir / requested).resolve()
 
-    if not candidate.is_relative_to(base_dir):
+    if candidate == base_dir or not candidate.is_relative_to(base_dir):
         raise AccessDeniedPathError(
             "Requested file path is outside the allowed document directory."
         )
     return candidate
+
+
+async def _read_upload_with_limit(file: UploadFile, max_bytes: int, filename: str) -> bytes:
+    """Stream UploadFile in fixed-size chunks and abort early when exceeding max_bytes."""
+    buffer = bytearray()
+    total_read = 0
+    while True:
+        chunk = await file.read(_UPLOAD_READ_CHUNK_BYTES)
+        if not chunk:
+            break
+        total_read += len(chunk)
+        if total_read > max_bytes:
+            raise PayloadTooLargeError(
+                f"Uploaded file '{filename}' exceeds maximum allowed size ({max_bytes} bytes)."
+            )
+        buffer.extend(chunk)
+    return bytes(buffer)
 
 
 @router.get(
@@ -86,6 +108,7 @@ def list_available_documents() -> DocumentListResponse:
         400: {"model": ErrorResponse},
         403: {"model": ErrorResponse},
         404: {"model": ErrorResponse},
+        413: {"model": ErrorResponse},
         415: {"model": ErrorResponse},
         422: {"model": ErrorResponse},
     },
@@ -99,6 +122,7 @@ def ingest_document_file(payload: IngestFileRequest) -> IngestResponse:
         file_path=safe_path,
         chunk_size=payload.chunk_size,
         chunk_overlap=payload.chunk_overlap,
+        allowed_dir=settings.data_dir,
     )
     return _to_ingest_response(result)
 
@@ -108,6 +132,7 @@ def ingest_document_file(payload: IngestFileRequest) -> IngestResponse:
     response_model=IngestResponse,
     responses={
         400: {"model": ErrorResponse},
+        413: {"model": ErrorResponse},
         415: {"model": ErrorResponse},
         422: {"model": ErrorResponse},
     },
@@ -123,8 +148,12 @@ async def upload_and_ingest_document(
     resolved_overlap = chunk_overlap if chunk_overlap is not None else settings.default_chunk_overlap
     validate_chunk_config(resolved_size, resolved_overlap)
 
-    filename = Path(file.filename or "").name
-    if not filename:
+    raw_name = file.filename or ""
+    if "\x00" in raw_name:
+        raise DocumentReadError("Uploaded file must have a valid filename.")
+
+    filename = Path(raw_name.replace("\\", "/")).name.strip()
+    if not filename or filename in {".", ".."}:
         raise DocumentReadError("Uploaded file must have a valid filename.")
 
     extension = Path(filename).suffix.lower()
@@ -133,19 +162,14 @@ async def upload_and_ingest_document(
             f"Unsupported file format '{extension or 'none'}'. Supported formats: {', '.join(settings.allowed_extensions)}"
         )
 
-    raw_bytes = await file.read()
+    raw_bytes = await _read_upload_with_limit(file, settings.max_file_size_bytes, filename)
     if len(raw_bytes) == 0:
         raise EmptyDocumentError(f"Uploaded file '{filename}' is empty (0 bytes).")
-
-    if len(raw_bytes) > settings.max_file_size_bytes:
-        raise DocumentReadError(
-            f"Uploaded file '{filename}' exceeds maximum allowed size ({settings.max_file_size_bytes} bytes)."
-        )
 
     try:
         decoded_text = raw_bytes.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
-        raise DocumentReadError(f"Failed to decode uploaded file '{filename}' as UTF-8: {exc}") from exc
+        raise DocumentReadError(f"Failed to decode uploaded file '{filename}' as valid UTF-8.") from exc
 
     pipeline = IngestionPipeline()
     result = pipeline.process_raw_text(
@@ -162,13 +186,19 @@ async def upload_and_ingest_document(
     response_model=IngestResponse,
     responses={
         400: {"model": ErrorResponse},
+        413: {"model": ErrorResponse},
         422: {"model": ErrorResponse},
     },
     summary="Clean and chunk raw text directly",
 )
 def ingest_raw_text(payload: IngestTextRequest) -> IngestResponse:
     """Clean and chunk an inline text payload without reading from disk."""
-    safe_source = Path(payload.source_file).name or "inline_input.txt"
+    content_size = len(payload.content.encode("utf-8"))
+    if content_size > settings.max_file_size_bytes:
+        raise PayloadTooLargeError(
+            f"Inline text payload exceeds maximum allowed size ({settings.max_file_size_bytes} bytes)."
+        )
+    safe_source = payload.source_file
     pipeline = IngestionPipeline()
     result = pipeline.process_raw_text(
         raw_text=payload.content,

@@ -6,9 +6,11 @@ from pathlib import Path
 
 from app.core.config import settings
 from app.core.exceptions import (
+    AccessDeniedPathError,
     DocumentNotFoundError,
     DocumentReadError,
     EmptyDocumentError,
+    PayloadTooLargeError,
     UnsupportedFormatError,
 )
 
@@ -60,13 +62,13 @@ class TextDocumentLoader(BaseDocumentLoader):
         try:
             size_bytes = file_path.stat().st_size
         except OSError as exc:
-            raise DocumentReadError(f"Cannot inspect file metadata for {file_path.name}: {exc}") from exc
+            raise DocumentReadError(f"Cannot inspect file metadata for '{file_path.name}'.") from exc
 
         if size_bytes == 0:
             raise EmptyDocumentError(f"Document '{file_path.name}' is empty (0 bytes).")
 
         if size_bytes > self.max_file_size_bytes:
-            raise DocumentReadError(
+            raise PayloadTooLargeError(
                 f"Document '{file_path.name}' exceeds maximum allowed size ({self.max_file_size_bytes} bytes)."
             )
 
@@ -75,10 +77,10 @@ class TextDocumentLoader(BaseDocumentLoader):
             content = file_path.read_text(encoding="utf-8-sig")
         except UnicodeDecodeError as exc:
             raise DocumentReadError(
-                f"Failed to decode '{file_path.name}' as UTF-8 text: {exc}"
+                f"Failed to decode '{file_path.name}' as valid UTF-8 text."
             ) from exc
         except OSError as exc:
-            raise DocumentReadError(f"Failed to read file '{file_path.name}': {exc}") from exc
+            raise DocumentReadError(f"Failed to read file '{file_path.name}'.") from exc
 
         if not content.strip():
             raise EmptyDocumentError(f"Document '{file_path.name}' contains only whitespace.")
@@ -116,9 +118,29 @@ class DocumentLoaderFactory:
         return loader
 
 
-def load_document(file_path: str | Path, factory: DocumentLoaderFactory | None = None) -> LoadedDocument:
+def _enforce_allowed_dir(file_path: str | Path, allowed_dir: Path) -> Path:
+    """Defense-in-depth boundary check ensuring file_path resolves strictly inside allowed_dir."""
+    raw = str(file_path)
+    if "\x00" in raw or not raw.strip():
+        raise AccessDeniedPathError("Invalid document path.")
+
+    base_dir = allowed_dir.resolve()
+    requested = Path(raw)
+    candidate = requested.resolve() if requested.is_absolute() else (base_dir / requested).resolve()
+    if candidate == base_dir or not candidate.is_relative_to(base_dir):
+        raise AccessDeniedPathError("Requested file path is outside the allowed document directory.")
+    return candidate
+
+
+def load_document(
+    file_path: str | Path,
+    factory: DocumentLoaderFactory | None = None,
+    allowed_dir: Path | None = None,
+) -> LoadedDocument:
     """Validate and load a document using the appropriate registered loader."""
-    path = Path(file_path)
+    path = _enforce_allowed_dir(file_path, allowed_dir) if allowed_dir is not None else Path(file_path)
+    if "\x00" in str(path):
+        raise AccessDeniedPathError("Invalid document path.")
     if not path.exists():
         raise DocumentNotFoundError(f"Document file not found: {path.name}")
     if not path.is_file():

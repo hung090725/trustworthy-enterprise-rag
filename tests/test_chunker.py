@@ -99,3 +99,23 @@ def test_invalid_chunk_configuration_raises_error(chunk_size: int, chunk_overlap
 
     assert exc_info.value.status_code == 422
     assert exc_info.value.error_code == "INVALID_CHUNK_CONFIG"
+
+
+def test_chunk_zero_overlap_has_no_gap_and_no_overlap() -> None:
+    text = " ".join(f"phan_{i:02d}" for i in range(40))
+    chunks = chunk_text(text=text, source_file="zero_overlap.txt", chunk_size=60, chunk_overlap=0)
+
+    assert len(chunks) >= 2
+    for idx in range(len(chunks) - 1):
+        assert chunks[idx].end_position == chunks[idx + 1].start_position
+    assert chunks[-1].end_position == len(text)
+
+
+def test_chunk_exact_size_returns_single_chunk() -> None:
+    text = "A" * 50
+    chunks = chunk_text(text=text, source_file="exact.txt", chunk_size=50, chunk_overlap=10)
+
+    assert len(chunks) == 1
+    assert chunks[0].start_position == 0
+    assert chunks[0].end_position == 50
+    assert chunks[0].content == text

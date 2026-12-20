@@ -34,13 +34,14 @@ class IngestionPipeline:
         file_path: str | Path,
         chunk_size: int | None = None,
         chunk_overlap: int | None = None,
+        allowed_dir: Path | None = None,
     ) -> IngestionResult:
         """Load, clean, and chunk a document file from disk."""
         resolved_size = chunk_size if chunk_size is not None else settings.default_chunk_size
         resolved_overlap = chunk_overlap if chunk_overlap is not None else settings.default_chunk_overlap
         validate_chunk_config(resolved_size, resolved_overlap)
 
-        loaded = load_document(file_path, factory=self.loader_factory)
+        loaded = load_document(file_path, factory=self.loader_factory, allowed_dir=allowed_dir)
         return self.process_raw_text(
             raw_text=loaded.content,
             source_file=loaded.source_file,

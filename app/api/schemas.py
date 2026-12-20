@@ -1,6 +1,7 @@
 """Pydantic request and response schemas for the Document Ingestion API."""
 
-from pydantic import BaseModel, Field
+from pathlib import Path
+from pydantic import BaseModel, Field, field_validator
 
 
 class ChunkMetadataSchema(BaseModel):
@@ -27,13 +28,24 @@ class IngestFileRequest(BaseModel):
 class IngestTextRequest(BaseModel):
     """Request payload for cleaning and chunking raw text directly."""
 
-    source_file: str = Field(default="inline_input.txt", min_length=1, description="Logical source name.")
+    source_file: str = Field(default="inline_input.txt", min_length=1, max_length=255, description="Logical source name.")
     content: str = Field(..., description="Raw document text to clean and chunk.")
     chunk_size: int | None = Field(default=None, description="Maximum characters per chunk (must be > 0).")
     chunk_overlap: int | None = Field(
         default=None,
         description="Overlapping characters between adjacent chunks (0 <= overlap < chunk_size).",
     )
+
+    @field_validator("source_file")
+    @classmethod
+    def validate_source_file(cls, value: str) -> str:
+        if "\x00" in value or not value.strip():
+            raise ValueError("source_file must not be empty, whitespace-only, or contain null bytes.")
+        # Normalize backslashes so Windows-style traversal segments are stripped consistently on all OSes
+        safe_name = Path(value.replace("\\", "/")).name.strip()
+        if not safe_name or safe_name in {".", ".."}:
+            raise ValueError("source_file must contain a valid file name.")
+        return safe_name
 
 
 class IngestResponse(BaseModel):

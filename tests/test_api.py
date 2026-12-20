@@ -6,8 +6,8 @@ from fastapi.testclient import TestClient
 import pytest
 
 from app.api import routes as api_routes
-from app.core.config import settings
-from main import app
+from app.core.config import _validate_settings, settings
+from main import app, create_app
 
 client = TestClient(app)
 
@@ -144,3 +144,137 @@ def test_ingest_raw_text_endpoint() -> None:
     )
     assert empty_resp.status_code == 400
     assert empty_resp.json()["error_code"] == "EMPTY_DOCUMENT"
+
+
+def test_upload_rejects_oversized_file_with_413(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(api_routes, "settings", replace(settings, max_file_size_bytes=50))
+    oversized = ("ABC " * 30).encode("utf-8")
+
+    response = client.post(
+        "/api/v1/ingestion/upload",
+        files={"file": ("big.txt", oversized, "text/plain")},
+    )
+
+    assert response.status_code == 413
+    assert response.json()["error_code"] == "PAYLOAD_TOO_LARGE"
+
+
+def test_upload_rejects_empty_and_whitespace_only_files() -> None:
+    empty_resp = client.post(
+        "/api/v1/ingestion/upload",
+        files={"file": ("empty.txt", b"", "text/plain")},
+    )
+    assert empty_resp.status_code == 400
+    assert empty_resp.json()["error_code"] == "EMPTY_DOCUMENT"
+
+    ws_resp = client.post(
+        "/api/v1/ingestion/upload",
+        files={"file": ("ws.txt", b"   \r\n\t  ", "text/plain")},
+    )
+    assert ws_resp.status_code == 400
+    assert ws_resp.json()["error_code"] == "EMPTY_DOCUMENT"
+
+
+def test_upload_rejects_invalid_utf8_without_leaking_codec_details() -> None:
+    response = client.post(
+        "/api/v1/ingestion/upload",
+        files={"file": ("bad_utf8.txt", b"\xff\xfe\xfa", "text/plain")},
+    )
+
+    assert response.status_code == 400
+    body = response.json()
+    assert body["error_code"] == "DOCUMENT_READ_ERROR"
+    assert "codec" not in body["message"].lower()
+    assert "position" not in body["message"].lower()
+
+
+@pytest.mark.parametrize("bad_name", ["..", "."])
+def test_upload_rejects_invalid_filename(bad_name: str) -> None:
+    response = client.post(
+        "/api/v1/ingestion/upload",
+        files={"file": (bad_name, b"hello", "text/plain")},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "DOCUMENT_READ_ERROR"
+
+
+def test_ingest_text_rejects_oversized_payload_with_413(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(api_routes, "settings", replace(settings, max_file_size_bytes=20))
+
+    response = client.post(
+        "/api/v1/ingestion/text",
+        json={"source_file": "large.txt", "content": "Nội dung tiếng Việt vượt giới hạn byte."},
+    )
+
+    assert response.status_code == 413
+    assert response.json()["error_code"] == "PAYLOAD_TOO_LARGE"
+
+
+@pytest.mark.parametrize("bad_source", ["   ", "..", ".", "bad\x00name.txt"])
+def test_ingest_text_rejects_invalid_source_file(bad_source: str) -> None:
+    response = client.post(
+        "/api/v1/ingestion/text",
+        json={"source_file": bad_source, "content": "Nội dung hợp lệ."},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error_code"] == "VALIDATION_ERROR"
+
+
+@pytest.mark.parametrize("bad_path", ["file\x00.txt", ".", "   "])
+def test_ingest_file_rejects_null_byte_and_base_dir_path(bad_path: str) -> None:
+    response = client.post(
+        "/api/v1/ingestion/file",
+        json={"file_path": bad_path},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error_code"] == "ACCESS_DENIED_PATH"
+
+
+def test_security_and_correlation_headers_present() -> None:
+    response = client.get("/health", headers={"X-Request-ID": "trace-abc-123"})
+
+    assert response.status_code == 200
+    assert response.headers["X-Request-ID"] == "trace-abc-123"
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["X-Frame-Options"] == "DENY"
+    assert response.headers["Referrer-Policy"] == "no-referrer"
+
+    invalid_id_resp = client.get("/health", headers={"X-Request-ID": "bad id with spaces\r\n"})
+    assert invalid_id_resp.headers["X-Request-ID"] != "bad id with spaces\r\n"
+    assert len(invalid_id_resp.headers["X-Request-ID"]) > 0
+
+
+def test_unexpected_error_handler_sanitizes_internal_details() -> None:
+    test_app = create_app()
+
+    @test_app.get("/_test_boom")
+    def boom() -> None:
+        raise RuntimeError("secret-internal-detail-should-not-leak")
+
+    local_client = TestClient(test_app, raise_server_exceptions=False)
+    response = local_client.get("/_test_boom", headers={"X-Request-ID": "req-err-01"})
+
+    assert response.status_code == 500
+    body = response.json()
+    assert body["error_code"] == "INTERNAL_SERVER_ERROR"
+    assert body["detail"] == "request_id=req-err-01"
+    assert "secret-internal-detail" not in str(body)
+
+
+@pytest.mark.parametrize(
+    ("chunk_size", "chunk_overlap", "max_bytes"),
+    [
+        (0, 0, 100),
+        (100, -1, 100),
+        (100, 100, 100),
+        (100, 10, 0),
+    ],
+)
+def test_validate_settings_fails_fast_on_invalid_values(
+    chunk_size: int, chunk_overlap: int, max_bytes: int
+) -> None:
+    with pytest.raises(ValueError):
+        _validate_settings(chunk_size, chunk_overlap, max_bytes)

@@ -1,5 +1,9 @@
 """FastAPI application entry point for Document Ingestion & Chunking Module."""
 
+import logging
+import re
+import uuid
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -8,6 +12,9 @@ from app.api.routes import router as ingestion_router
 from app.api.schemas import ErrorResponse, HealthResponse
 from app.core.config import settings
 from app.core.exceptions import DocumentIngestionError
+
+logger = logging.getLogger(__name__)
+_SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
 def create_app() -> FastAPI:
@@ -20,6 +27,19 @@ def create_app() -> FastAPI:
             "Trustworthy Enterprise AI Knowledge Intelligence Platform."
         ),
     )
+
+    @application.middleware("http")
+    async def add_security_and_correlation_headers(request: Request, call_next):
+        incoming_id = request.headers.get("X-Request-ID", "")
+        request_id = incoming_id if _SAFE_REQUEST_ID_RE.match(incoming_id) else str(uuid.uuid4())
+        request.state.request_id = request_id
+
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
 
     @application.exception_handler(DocumentIngestionError)
     async def handle_ingestion_error(_request: Request, exc: DocumentIngestionError) -> JSONResponse:
@@ -38,6 +58,17 @@ def create_app() -> FastAPI:
             detail=sanitized_errors,
         )
         return JSONResponse(status_code=422, content=body.model_dump())
+
+    @application.exception_handler(Exception)
+    async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        request_id = getattr(request.state, "request_id", "unknown")
+        logger.exception("Unhandled error [request_id=%s]: %s", request_id, type(exc).__name__)
+        body = ErrorResponse(
+            error_code="INTERNAL_SERVER_ERROR",
+            message="An unexpected internal error occurred.",
+            detail=f"request_id={request_id}",
+        )
+        return JSONResponse(status_code=500, content=body.model_dump())
 
     @application.get("/health", response_model=HealthResponse, tags=["Health"])
     def health_check() -> HealthResponse:

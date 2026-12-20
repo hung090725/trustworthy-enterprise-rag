@@ -160,7 +160,7 @@ Bộ kiểm thử bao phủ:
 ## Hồ sơ bàn giao & Tài liệu chuyên môn
 
 ### Tuần 2 — Đọc hiểu mã nguồn, kiểm chứng & thiết kế Prompt
-- **Hồ sơ tổng hợp đầy đủ (Word duy nhất):** [`reports/week_02/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_2.docx`](reports/week_02/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_2.docx) (15 trang, gồm đầy đủ Bước 1–5, Bắt buộc 1 & 2, Bài mở rộng, 5 câu Tự kiểm tra, Đúc kết chuyên sâu & 4 ảnh minh chứng).
+- **Hồ sơ tổng hợp đầy đủ (Word duy nhất):** [`reports/week_02/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_2.docx`](reports/week_02/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_2.docx) (16 trang, có Header/Footer đánh số trang, Bản đồ đọc nhanh, tóm tắt dễ hiểu 4 bước, đầy đủ Bước 1–5, Bắt buộc 1 & 2, Bài mở rộng, 5 câu Tự kiểm tra, Đúc kết chuyên sâu & 4 ảnh minh chứng).
 - **Bản Markdown tham khảo:** [Bộ 5 Prompt mẫu](docs/week2/Bo_5_Prompt_Mau_Tuan2.md) · [Sơ đồ luồng chức năng](docs/week2/So_Do_Luong_Chuc_Nang_Tuan2.md)
 - **Chỉ mục báo cáo Tuần 2 & Minh chứng:** [`reports/week_02/README.md`](reports/week_02/README.md)
 - **Tài liệu nền tảng áp dụng xuyên suốt:** [`docs/ai_engineer_rules.md`](docs/ai_engineer_rules.md) · [`docs/module_map.md`](docs/module_map.md)

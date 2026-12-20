@@ -160,9 +160,8 @@ Bộ kiểm thử bao phủ:
 ## Hồ sơ bàn giao & Tài liệu chuyên môn
 
 ### Tuần 2 — Đọc hiểu mã nguồn, kiểm chứng & thiết kế Prompt
-- **Tổng hợp đầy đủ (Word):** [`reports/week_02/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_2.docx`](reports/week_02/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_2.docx)
-- **Bài tập Bắt buộc 1 (Word):** [`reports/week_02/Bo_5_Prompt_Mau_Tuan_2.docx`](reports/week_02/Bo_5_Prompt_Mau_Tuan_2.docx) · [Bản Markdown](docs/week2/Bo_5_Prompt_Mau_Tuan2.md)
-- **Bài tập Bắt buộc 2 (Word):** [`reports/week_02/So_Do_Luong_Chuc_Nang_Tuan_2.docx`](reports/week_02/So_Do_Luong_Chuc_Nang_Tuan_2.docx) · [Bản Markdown](docs/week2/So_Do_Luong_Chuc_Nang_Tuan2.md)
+- **Hồ sơ tổng hợp đầy đủ (Word duy nhất):** [`reports/week_02/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_2.docx`](reports/week_02/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_2.docx) (16 trang, gồm đầy đủ Bước 1–5, Bắt buộc 1 & 2, Bài mở rộng, 5 câu Tự kiểm tra, Đúc kết chuyên sâu & 4 ảnh minh chứng).
+- **Bản Markdown tham khảo:** [Bộ 5 Prompt mẫu](docs/week2/Bo_5_Prompt_Mau_Tuan2.md) · [Sơ đồ luồng chức năng](docs/week2/So_Do_Luong_Chuc_Nang_Tuan2.md)
 - **Chỉ mục báo cáo Tuần 2 & Minh chứng:** [`reports/week_02/README.md`](reports/week_02/README.md)
 - **Tài liệu nền tảng áp dụng xuyên suốt:** [`docs/ai_engineer_rules.md`](docs/ai_engineer_rules.md) · [`docs/module_map.md`](docs/module_map.md)
 
@@ -170,5 +169,6 @@ Bộ kiểm thử bao phủ:
 - **Chỉ mục báo cáo Tuần 1:** [`reports/week_01/README.md`](reports/week_01/README.md)
 - **Báo cáo Bắt buộc 1 (Kiểm chứng AI):** [`reports/week_01/Bao_Cao_Thuc_Hanh_Tuan_1_Kiem_Chung_AI.docx`](reports/week_01/Bao_Cao_Thuc_Hanh_Tuan_1_Kiem_Chung_AI.docx) · [PDF](reports/week_01/Bao_Cao_Thuc_Hanh_Tuan_1_Kiem_Chung_AI.pdf)
 - **Báo cáo Bắt buộc 2 (Phân loại dữ liệu AI):** [`reports/week_01/Bang_Phan_Loai_Du_Lieu_AI_Tuan_1.docx`](reports/week_01/Bang_Phan_Loai_Du_Lieu_AI_Tuan_1.docx) · [PDF](reports/week_01/Bang_Phan_Loai_Du_Lieu_AI_Tuan_1.pdf)
+- **Bài tập Mở rộng (So sánh 2 cách hỏi):** [`reports/week_01/So_Sanh_Hai_Prompt_Tuan_1.docx`](reports/week_01/So_Sanh_Hai_Prompt_Tuan_1.docx) · [PDF](reports/week_01/So_Sanh_Hai_Prompt_Tuan_1.pdf)
 - **Phụ lục minh chứng:** [`reports/week_01/Phu_Luc_Minh_Chung_Tuan_1.docx`](reports/week_01/Phu_Luc_Minh_Chung_Tuan_1.docx) · [PDF](reports/week_01/Phu_Luc_Minh_Chung_Tuan_1.pdf)
 - **Tài liệu kỹ thuật gốc:** [`docs/architecture.md`](docs/architecture.md) · [`docs/data_flow.md`](docs/data_flow.md) · [`docs/week1_scope.md`](docs/week1_scope.md) · [`docs/week1_ai_verification.md`](docs/week1_ai_verification.md) · [`docs/data_classification.md`](docs/data_classification.md)

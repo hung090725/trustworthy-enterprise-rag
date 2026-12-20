@@ -20,6 +20,19 @@ def _parse_int_env(name: str, default: int) -> int:
         raise ValueError(f"Environment variable {name} must be an integer, got: {raw!r}") from exc
 
 
+def _parse_bool_env(name: str, default: bool) -> bool:
+    """Parse a boolean environment variable safely."""
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    normalized = raw.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"Environment variable {name} must be a boolean, got: {raw!r}")
+
+
 def _parse_extensions_env(name: str, default: tuple[str, ...]) -> tuple[str, ...]:
     """Parse comma-separated file extensions into lowercase dotted tuple."""
     raw = os.getenv(name)
@@ -48,14 +61,41 @@ class Settings:
     default_chunk_overlap: int
     max_file_size_bytes: int
     allowed_extensions: tuple[str, ...]
+    # PostgreSQL + pgvector
+    database_url: str = ""
+    db_pool_size: int = 5
+    db_max_overflow: int = 10
+    db_pool_timeout: int = 30
+    # Security / JWT Auth
+    auth_enabled: bool = False
+    jwt_secret_key: str = ""
+    jwt_algorithm: str = "HS256"
+    jwt_issuer: str = "trustworthy-enterprise-rag"
+    jwt_audience: str = "trustworthy-rag-api"
+    jwt_access_token_expire_minutes: int = 60
+    # Local LLM & Embedding (Ollama)
+    embedding_provider: str = "ollama"
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_embedding_model: str = "nomic-embed-text"
+    ollama_llm_model: str = "qwen2.5:7b"
+    embedding_dimension: int = 768
 
 
 def _validate_settings(
     default_chunk_size: int,
     default_chunk_overlap: int,
     max_file_size_bytes: int,
+    *,
+    db_pool_size: int = 5,
+    db_max_overflow: int = 10,
+    db_pool_timeout: int = 30,
+    auth_enabled: bool = False,
+    jwt_secret_key: str = "",
+    jwt_algorithm: str = "HS256",
+    jwt_access_token_expire_minutes: int = 60,
+    embedding_dimension: int = 768,
 ) -> None:
-    """Fail fast at startup if core ingestion settings are invalid."""
+    """Fail fast at startup if core ingestion, database, or security settings are invalid."""
     if default_chunk_size <= 0:
         raise ValueError(f"DEFAULT_CHUNK_SIZE must be > 0, got: {default_chunk_size}")
     if default_chunk_overlap < 0:
@@ -66,6 +106,24 @@ def _validate_settings(
         )
     if max_file_size_bytes <= 0:
         raise ValueError(f"MAX_FILE_SIZE_BYTES must be > 0, got: {max_file_size_bytes}")
+    if db_pool_size <= 0:
+        raise ValueError(f"DB_POOL_SIZE must be > 0, got: {db_pool_size}")
+    if db_max_overflow < 0:
+        raise ValueError(f"DB_MAX_OVERFLOW must be >= 0, got: {db_max_overflow}")
+    if db_pool_timeout <= 0:
+        raise ValueError(f"DB_POOL_TIMEOUT must be > 0, got: {db_pool_timeout}")
+    if embedding_dimension <= 0:
+        raise ValueError(f"EMBEDDING_DIMENSION must be > 0, got: {embedding_dimension}")
+    if jwt_access_token_expire_minutes <= 0:
+        raise ValueError(
+            f"JWT_ACCESS_TOKEN_EXPIRE_MINUTES must be > 0, got: {jwt_access_token_expire_minutes}"
+        )
+    if jwt_algorithm not in {"HS256", "HS384", "HS512"}:
+        raise ValueError(f"Unsupported JWT_ALGORITHM: {jwt_algorithm!r}")
+    if auth_enabled and len(jwt_secret_key.strip()) < 32:
+        raise ValueError(
+            "JWT_SECRET_KEY must be at least 32 characters when AUTH_ENABLED=true."
+        )
 
 
 def get_settings() -> Settings:
@@ -78,17 +136,53 @@ def get_settings() -> Settings:
     default_chunk_size = _parse_int_env("DEFAULT_CHUNK_SIZE", 500)
     default_chunk_overlap = _parse_int_env("DEFAULT_CHUNK_OVERLAP", 100)
     max_file_size_bytes = _parse_int_env("MAX_FILE_SIZE_BYTES", 5 * 1024 * 1024)
-    _validate_settings(default_chunk_size, default_chunk_overlap, max_file_size_bytes)
+    db_pool_size = _parse_int_env("DB_POOL_SIZE", 5)
+    db_max_overflow = _parse_int_env("DB_MAX_OVERFLOW", 10)
+    db_pool_timeout = _parse_int_env("DB_POOL_TIMEOUT", 30)
+    auth_enabled = _parse_bool_env("AUTH_ENABLED", False)
+    jwt_secret_key = os.getenv("JWT_SECRET_KEY", "")
+    jwt_algorithm = os.getenv("JWT_ALGORITHM", "HS256")
+    jwt_access_token_expire_minutes = _parse_int_env("JWT_ACCESS_TOKEN_EXPIRE_MINUTES", 60)
+    embedding_dimension = _parse_int_env("EMBEDDING_DIMENSION", 768)
+
+    _validate_settings(
+        default_chunk_size,
+        default_chunk_overlap,
+        max_file_size_bytes,
+        db_pool_size=db_pool_size,
+        db_max_overflow=db_max_overflow,
+        db_pool_timeout=db_pool_timeout,
+        auth_enabled=auth_enabled,
+        jwt_secret_key=jwt_secret_key,
+        jwt_algorithm=jwt_algorithm,
+        jwt_access_token_expire_minutes=jwt_access_token_expire_minutes,
+        embedding_dimension=embedding_dimension,
+    )
 
     return Settings(
         app_name=os.getenv("APP_NAME", "Trustworthy Enterprise RAG Platform - Ingestion API"),
-        app_version=os.getenv("APP_VERSION", "0.1.0"),
+        app_version=os.getenv("APP_VERSION", "0.2.0"),
         app_env=os.getenv("APP_ENV", "development"),
         data_dir=data_dir,
         default_chunk_size=default_chunk_size,
         default_chunk_overlap=default_chunk_overlap,
         max_file_size_bytes=max_file_size_bytes,
         allowed_extensions=_parse_extensions_env("ALLOWED_EXTENSIONS", (".txt",)),
+        database_url=os.getenv("DATABASE_URL", "").strip(),
+        db_pool_size=db_pool_size,
+        db_max_overflow=db_max_overflow,
+        db_pool_timeout=db_pool_timeout,
+        auth_enabled=auth_enabled,
+        jwt_secret_key=jwt_secret_key,
+        jwt_algorithm=jwt_algorithm,
+        jwt_issuer=os.getenv("JWT_ISSUER", "trustworthy-enterprise-rag"),
+        jwt_audience=os.getenv("JWT_AUDIENCE", "trustworthy-rag-api"),
+        jwt_access_token_expire_minutes=jwt_access_token_expire_minutes,
+        embedding_provider=os.getenv("EMBEDDING_PROVIDER", "ollama").strip().lower(),
+        ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/"),
+        ollama_embedding_model=os.getenv("OLLAMA_EMBEDDING_MODEL", "nomic-embed-text"),
+        ollama_llm_model=os.getenv("OLLAMA_LLM_MODEL", "qwen2.5:7b"),
+        embedding_dimension=embedding_dimension,
     )
 
 

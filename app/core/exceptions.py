@@ -63,3 +63,17 @@ class AccessDeniedPathError(DocumentIngestionError):
 
     error_code = "ACCESS_DENIED_PATH"
     status_code = 403
+
+
+class AuthenticationError(DocumentIngestionError):
+    """Raised when authentication credentials or JWT tokens are missing or invalid."""
+
+    error_code = "AUTHENTICATION_FAILED"
+    status_code = 401
+
+
+class AuthorizationError(DocumentIngestionError):
+    """Raised when an authenticated principal lacks permission for a resource or tenant."""
+
+    error_code = "FORBIDDEN"
+    status_code = 403

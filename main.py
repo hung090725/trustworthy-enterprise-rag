@@ -12,6 +12,7 @@ from app.api.routes import router as ingestion_router
 from app.api.schemas import ErrorResponse, HealthResponse
 from app.core.config import settings
 from app.core.exceptions import DocumentIngestionError
+from app.db.session import check_database_health
 
 logger = logging.getLogger(__name__)
 _SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -79,6 +80,17 @@ def create_app() -> FastAPI:
             version=settings.app_version,
             module="Document Ingestion & Chunking",
         )
+
+    @application.get("/health/ready", tags=["Health"])
+    def readiness_check() -> dict[str, object]:
+        """Return readiness status including PostgreSQL + pgvector availability."""
+        db_status = check_database_health()
+        overall = "ready" if (not db_status["configured"] or (db_status["reachable"] and db_status["pgvector"])) else "degraded"
+        return {
+            "status": overall,
+            "database": db_status,
+            "auth_enabled": settings.auth_enabled,
+        }
 
     application.include_router(ingestion_router)
     return application

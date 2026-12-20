@@ -8,7 +8,7 @@ Thư mục này chứa toàn bộ tài liệu Word (`.docx`) và hình ảnh min
 
 | Tên tệp | Nội dung chính | Dung lượng / Số trang |
 |---|---|---|
-| [`Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_2.docx`](./Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_2.docx) | **Hồ sơ tổng hợp đầy đủ 100% Tuần 2**: Liên kết Tuần 1 $\rightarrow$ Tuần 2, Bước đệm 9PP (Module Map & Glossary), Bước 1 (So sánh 3 cấp độ Prompt Tệ/Khá/Tốt), Bước 2 & 3 (3 lượt hỏi đọc hiểu + kiểm chứng 3 cách: đối chiếu code thật `Hình 3`, chạy `pytest`/HTTP/đo overlap `/text` `Hình 2`, hỏi chéo Agent QA `Hình 4`), Bước 4 & Bắt buộc 2 (Sơ đồ luồng `POST /api/v1/ingestion/upload` `Hình 1` + bảng đối chiếu từng nút), Bước 5 & Bắt buộc 1 (Bộ 5 Prompt mẫu hoàn chỉnh), Bài mở rộng (Cải tiến Prompt Trước/Sau), 5/5 câu Tự kiểm tra và Đúc kết chuyên sâu. | ~569 KB / 16 trang |
+| [`Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_2.docx`](./Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_2.docx) | **Hồ sơ tổng hợp đầy đủ 100% Tuần 2**: Liên kết Tuần 1 $\rightarrow$ Tuần 2, Bước đệm 9PP (Module Map & Glossary), Bước 1 (So sánh 3 cấp độ Prompt Tệ/Khá/Tốt), Bước 2 & 3 (3 lượt hỏi đọc hiểu + kiểm chứng 3 cách: đối chiếu code thật `Hình 3`, chạy `pytest`/HTTP/đo overlap `/text` `Hình 2`, hỏi chéo Agent QA `Hình 4`), Bước 4 & Bắt buộc 2 (Sơ đồ luồng `POST /api/v1/ingestion/upload` `Hình 1` + bảng đối chiếu từng nút), Bước 5 & Bắt buộc 1 (Bộ 5 Prompt mẫu hoàn chỉnh), Bài mở rộng (Cải tiến Prompt Trước/Sau), 5/5 câu Tự kiểm tra và Đúc kết chuyên sâu. | ~569 KB / 15 trang |
 
 ## Ảnh Minh Chứng Kèm Theo
 

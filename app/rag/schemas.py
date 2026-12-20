@@ -1,0 +1,45 @@
+"""Pydantic schemas for Evidence-first citation verification endpoints."""
+
+from pydantic import BaseModel, Field
+
+
+class EvidenceBlockSchema(BaseModel):
+    evidence_id: str = Field(..., min_length=1, max_length=128)
+    source_file: str = Field(..., min_length=1, max_length=255)
+    chunk_index: int = Field(..., ge=0)
+    content: str = Field(..., min_length=1)
+    start_position: int = Field(..., ge=0)
+    end_position: int = Field(..., gt=0)
+
+
+class ClaimDraftSchema(BaseModel):
+    statement: str = Field(..., min_length=1)
+    evidence_id: str = Field(..., max_length=128)
+    quote: str = Field(default="")
+
+
+class VerifyClaimsRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=2000)
+    evidence: list[EvidenceBlockSchema] = Field(default_factory=list)
+    claims: list[ClaimDraftSchema] = Field(default_factory=list)
+
+
+class VerifiedCitationSchema(BaseModel):
+    statement: str
+    evidence_id: str
+    quote: str
+    verified: bool
+    reason: str
+    source_file: str | None = None
+    chunk_index: int | None = None
+    start_position: int | None = None
+    end_position: int | None = None
+
+
+class VerifyClaimsResponse(BaseModel):
+    question: str
+    status: str
+    answer: str
+    verification_ratio: float
+    verified_claims: list[VerifiedCitationSchema]
+    rejected_claims: list[VerifiedCitationSchema]

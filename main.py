@@ -13,6 +13,7 @@ from app.api.schemas import ErrorResponse, HealthResponse
 from app.core.config import settings
 from app.core.exceptions import DocumentIngestionError
 from app.db.session import check_database_health
+from app.rag.routes import router as rag_router
 
 logger = logging.getLogger(__name__)
 _SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -93,6 +94,7 @@ def create_app() -> FastAPI:
         }
 
     application.include_router(ingestion_router)
+    application.include_router(rag_router)
     return application
 
 

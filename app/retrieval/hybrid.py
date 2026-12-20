@@ -1,0 +1,235 @@
+"""Hybrid retrieval combining vector similarity and lexical matching with RRF + RBAC."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+import math
+import re
+import unicodedata
+
+from app.core.security import AuthenticatedUser, can_access_document
+
+_TOKEN_RE = re.compile(r"\w+", flags=re.UNICODE)
+
+
+@dataclass(frozen=True)
+class EvidenceCandidate:
+    """Authorized-checkable chunk candidate prior to ranking."""
+
+    evidence_id: str
+    tenant_id: str
+    document_id: str
+    source_file: str
+    chunk_index: int
+    content: str
+    start_position: int
+    end_position: int
+    classification: str = "internal"
+    department: str | None = None
+    embedding: tuple[float, ...] | None = None
+    grants: tuple[tuple[str, str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class RetrievedEvidence:
+    """Ranked evidence chunk returned after tenant/RBAC filtering and RRF fusion."""
+
+    candidate: EvidenceCandidate
+    vector_score: float
+    lexical_score: float
+    rrf_score: float
+    rank: int
+
+
+def _tokenize_vi(text: str) -> set[str]:
+    normalized = unicodedata.normalize("NFC", text).lower()
+    return {tok for tok in _TOKEN_RE.findall(normalized) if len(tok) >= 2}
+
+
+def cosine_similarity(vec_a: Sequence[float], vec_b: Sequence[float]) -> float:
+    """Compute cosine similarity in [-1.0, 1.0], returning 0.0 for zero vectors."""
+    if len(vec_a) != len(vec_b):
+        raise ValueError(f"Vector dimension mismatch: {len(vec_a)} != {len(vec_b)}")
+    if not vec_a:
+        return 0.0
+
+    dot = sum(a * b for a, b in zip(vec_a, vec_b))
+    norm_a = math.sqrt(sum(a * a for a in vec_a))
+    norm_b = math.sqrt(sum(b * b for b in vec_b))
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 0.0
+    return dot / (norm_a * norm_b)
+
+
+def lexical_overlap_score(query: str, content: str) -> float:
+    """Compute normalized token overlap score in [0.0, 1.0] (Vietnamese NFC aware)."""
+    query_tokens = _tokenize_vi(query)
+    if not query_tokens:
+        return 0.0
+    content_tokens = _tokenize_vi(content)
+    if not content_tokens:
+        return 0.0
+    return len(query_tokens & content_tokens) / len(query_tokens)
+
+
+def fuse_rankings_rrf(
+    vector_ranked_ids: Sequence[str],
+    lexical_ranked_ids: Sequence[str],
+    *,
+    rrf_k: int = 60,
+) -> dict[str, float]:
+    """Fuse vector and lexical ranked lists using Reciprocal Rank Fusion (RRF)."""
+    if rrf_k <= 0:
+        raise ValueError("rrf_k must be > 0.")
+
+    scores: dict[str, float] = {}
+    for rank_idx, doc_id in enumerate(vector_ranked_ids, start=1):
+        scores[doc_id] = scores.get(doc_id, 0.0) + (1.0 / (rrf_k + rank_idx))
+    for rank_idx, doc_id in enumerate(lexical_ranked_ids, start=1):
+        scores[doc_id] = scores.get(doc_id, 0.0) + (1.0 / (rrf_k + rank_idx))
+    return scores
+
+
+def retrieve_authorized_hybrid(
+    *,
+    user: AuthenticatedUser,
+    query: str,
+    candidates: Sequence[EvidenceCandidate],
+    query_embedding: Sequence[float] | None = None,
+    top_k: int = 5,
+    min_lexical_score: float = 0.0,
+    min_vector_score: float = 0.0,
+    rrf_k: int = 60,
+) -> list[RetrievedEvidence]:
+    """Filter strictly by tenant/RBAC BEFORE scoring and fuse vector + lexical ranks."""
+    if top_k <= 0:
+        raise ValueError("top_k must be > 0.")
+    if not query.strip():
+        return []
+
+    # Security rule: enforce tenant isolation and RBAC BEFORE any scoring or top-k selection.
+    authorized = [
+        item
+        for item in candidates
+        if can_access_document(
+            user,
+            document_tenant_id=item.tenant_id,
+            document_classification=item.classification,
+            document_department=item.department,
+            grants=item.grants,
+            required_permission="read",
+        )
+    ]
+    if not authorized:
+        return []
+
+    scored_map: dict[str, tuple[EvidenceCandidate, float, float]] = {}
+    for item in authorized:
+        lex_score = lexical_overlap_score(query, item.content)
+        vec_score = (
+            cosine_similarity(query_embedding, item.embedding)
+            if (query_embedding is not None and item.embedding is not None)
+            else 0.0
+        )
+        scored_map[item.evidence_id] = (item, vec_score, lex_score)
+
+    vector_ranked = [
+        eid
+        for eid, (_cand, vec_score, _lex) in sorted(
+            scored_map.items(),
+            key=lambda kv: (-kv[1][1], kv[0]),
+        )
+        if query_embedding is not None and vec_score > min_vector_score
+    ]
+    lexical_ranked = [
+        eid
+        for eid, (_cand, _vec, lex_score) in sorted(
+            scored_map.items(),
+            key=lambda kv: (-kv[1][2], kv[0]),
+        )
+        if lex_score > min_lexical_score
+    ]
+
+    if not vector_ranked and not lexical_ranked:
+        return []
+
+    rrf_scores = fuse_rankings_rrf(vector_ranked, lexical_ranked, rrf_k=rrf_k)
+    ordered = sorted(
+        rrf_scores.items(),
+        key=lambda kv: (-kv[1], -scored_map[kv[0]][1], -scored_map[kv[0]][2], kv[0]),
+    )[:top_k]
+
+    results: list[RetrievedEvidence] = []
+    for rank_idx, (eid, rrf_score) in enumerate(ordered, start=1):
+        cand, vec_score, lex_score = scored_map[eid]
+        results.append(
+            RetrievedEvidence(
+                candidate=cand,
+                vector_score=round(vec_score, 6),
+                lexical_score=round(lex_score, 6),
+                rrf_score=round(rrf_score, 6),
+                rank=rank_idx,
+            )
+        )
+    return results
+
+
+def build_pgvector_hybrid_sql() -> str:
+    """Return parameterized PostgreSQL + pgvector + pg_trgm hybrid search SQL (tenant-scoped)."""
+    return """
+    WITH vector_hits AS (
+        SELECT
+            dc.id AS chunk_id,
+            dc.document_id,
+            d.source_file,
+            dc.chunk_index,
+            dc.content,
+            dc.start_position,
+            dc.end_position,
+            (1 - (dc.embedding <=> :query_embedding)) AS vector_score,
+            ROW_NUMBER() OVER (ORDER BY dc.embedding <=> :query_embedding ASC) AS v_rank
+        FROM document_chunks dc
+        JOIN documents d ON d.id = dc.document_id
+        WHERE dc.tenant_id = :tenant_id
+          AND d.tenant_id = :tenant_id
+          AND dc.embedding IS NOT NULL
+          AND d.id = ANY(:allowed_document_ids)
+        ORDER BY dc.embedding <=> :query_embedding ASC
+        LIMIT :candidate_limit
+    ),
+    lexical_hits AS (
+        SELECT
+            dc.id AS chunk_id,
+            dc.document_id,
+            d.source_file,
+            dc.chunk_index,
+            dc.content,
+            dc.start_position,
+            dc.end_position,
+            similarity(dc.content, :query_text) AS lexical_score,
+            ROW_NUMBER() OVER (ORDER BY similarity(dc.content, :query_text) DESC) AS l_rank
+        FROM document_chunks dc
+        JOIN documents d ON d.id = dc.document_id
+        WHERE dc.tenant_id = :tenant_id
+          AND d.tenant_id = :tenant_id
+          AND d.id = ANY(:allowed_document_ids)
+          AND similarity(dc.content, :query_text) > 0
+        ORDER BY similarity(dc.content, :query_text) DESC
+        LIMIT :candidate_limit
+    )
+    SELECT
+        COALESCE(v.chunk_id, l.chunk_id) AS chunk_id,
+        COALESCE(v.document_id, l.document_id) AS document_id,
+        COALESCE(v.source_file, l.source_file) AS source_file,
+        COALESCE(v.chunk_index, l.chunk_index) AS chunk_index,
+        COALESCE(v.content, l.content) AS content,
+        COALESCE(v.start_position, l.start_position) AS start_position,
+        COALESCE(v.end_position, l.end_position) AS end_position,
+        COALESCE(v.vector_score, 0.0) AS vector_score,
+        COALESCE(l.lexical_score, 0.0) AS lexical_score,
+        COALESCE(1.0 / (:rrf_k + v.v_rank), 0.0)
+          + COALESCE(1.0 / (:rrf_k + l.l_rank), 0.0) AS rrf_score
+    FROM vector_hits v
+    FULL OUTER JOIN lexical_hits l ON v.chunk_id = l.chunk_id
+    ORDER BY rrf_score DESC
+    LIMIT :top_k;
+    """.strip()

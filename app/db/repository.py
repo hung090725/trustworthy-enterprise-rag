@@ -1,0 +1,270 @@
+"""PostgreSQL + pgvector repository for tenant-isolated document persistence and retrieval."""
+
+from collections.abc import Sequence
+import hashlib
+from typing import Any
+import uuid
+
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session, selectinload
+
+from app.core.security import AuthenticatedUser, can_access_document
+from app.db.models import AuditLog, Document, DocumentAccessGrant, DocumentChunk
+from app.db.session import set_tenant_context
+from app.ingestion.pipeline import IngestionResult
+from app.retrieval.hybrid import EvidenceCandidate, build_pgvector_hybrid_sql
+
+
+def sha256_text(content: str) -> str:
+    """Return lowercase SHA-256 hex digest of UTF-8 text."""
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def _to_uuid(value: str | uuid.UUID) -> uuid.UUID:
+    return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
+
+
+class DocumentRepository:
+    """Tenant-scoped repository managing documents, chunks, grants, embeddings, and audit logs."""
+
+    def __init__(self, session: Session) -> None:
+        self.session = session
+
+    def _bind_rls_if_postgres(self, tenant_id: uuid.UUID) -> None:
+        bind = self.session.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            set_tenant_context(self.session, str(tenant_id))
+
+    def save_ingested_document(
+        self,
+        *,
+        tenant_id: str | uuid.UUID,
+        result: IngestionResult,
+        raw_content_for_hash: str,
+        classification: str = "internal",
+        department: str | None = None,
+        mime_type: str = "text/plain",
+        created_by_user_id: str | uuid.UUID | None = None,
+        embeddings: Sequence[Sequence[float]] | None = None,
+        grants: Sequence[tuple[str, str, str]] = (),
+        request_id: str = "system",
+    ) -> tuple[Document, bool]:
+        """Persist an ingested document and its chunks idempotently.
+
+        Returns (document, created) where created=False if the exact (tenant, source_file, hash) already exists.
+        """
+        tid = _to_uuid(tenant_id)
+        uid = _to_uuid(created_by_user_id) if created_by_user_id else None
+        self._bind_rls_if_postgres(tid)
+
+        if embeddings is not None and len(embeddings) != len(result.chunks):
+            raise ValueError(
+                f"Embeddings count ({len(embeddings)}) must match chunks count ({len(result.chunks)})."
+            )
+
+        file_hash = sha256_text(raw_content_for_hash)
+        existing = self.session.execute(
+            select(Document).where(
+                Document.tenant_id == tid,
+                Document.source_file == result.source_file,
+                Document.file_hash_sha256 == file_hash,
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            return existing, False
+
+        status = "indexed" if embeddings is not None else "ingested"
+        doc = Document(
+            tenant_id=tid,
+            source_file=result.source_file,
+            file_hash_sha256=file_hash,
+            mime_type=mime_type,
+            department=department,
+            classification=classification,
+            status=status,
+            original_char_count=result.original_char_count,
+            cleaned_char_count=result.cleaned_char_count,
+            chunk_size=result.chunk_size,
+            chunk_overlap=result.chunk_overlap,
+            created_by_user_id=uid,
+        )
+        self.session.add(doc)
+        self.session.flush()
+
+        for idx, chunk in enumerate(result.chunks):
+            vec = list(embeddings[idx]) if embeddings is not None else None
+            self.session.add(
+                DocumentChunk(
+                    tenant_id=tid,
+                    document_id=doc.id,
+                    chunk_index=chunk.chunk_index,
+                    content=chunk.content,
+                    start_position=chunk.start_position,
+                    end_position=chunk.end_position,
+                    content_sha256=sha256_text(chunk.content),
+                    embedding=vec,
+                    metadata_json={"source_file": chunk.source_file},
+                )
+            )
+
+        for subject_type, subject_value, permission in grants:
+            self.session.add(
+                DocumentAccessGrant(
+                    tenant_id=tid,
+                    document_id=doc.id,
+                    subject_type=subject_type,
+                    subject_value=subject_value,
+                    permission=permission,
+                )
+            )
+
+        self.session.add(
+            AuditLog(
+                tenant_id=tid,
+                user_id=uid,
+                request_id=request_id,
+                action="document.ingest",
+                resource_type="document",
+                resource_id=str(doc.id),
+                outcome="allow",
+                details_json={
+                    "source_file": doc.source_file,
+                    "classification": classification,
+                    "total_chunks": len(result.chunks),
+                },
+            )
+        )
+        self.session.flush()
+        return doc, True
+
+    def list_authorized_document_ids(self, user: AuthenticatedUser) -> list[uuid.UUID]:
+        """Return document IDs within user's tenant that the user is permitted to read."""
+        tid = _to_uuid(user.tenant_id)
+        self._bind_rls_if_postgres(tid)
+
+        docs = (
+            self.session.execute(
+                select(Document)
+                .where(Document.tenant_id == tid, Document.status != "archived")
+                .options(selectinload(Document.access_grants))
+            )
+            .scalars()
+            .all()
+        )
+        allowed: list[uuid.UUID] = []
+        for doc in docs:
+            grant_tuples = [
+                (g.subject_type, g.subject_value, g.permission) for g in doc.access_grants
+            ]
+            if can_access_document(
+                user,
+                document_tenant_id=str(doc.tenant_id),
+                document_classification=doc.classification,
+                document_department=doc.department,
+                grants=grant_tuples,
+                required_permission="read",
+            ):
+                allowed.append(doc.id)
+        return allowed
+
+    def fetch_authorized_candidates(self, user: AuthenticatedUser) -> list[EvidenceCandidate]:
+        """Load authorized DocumentChunk rows as EvidenceCandidate objects for hybrid retrieval."""
+        tid = _to_uuid(user.tenant_id)
+        allowed_ids = self.list_authorized_document_ids(user)
+        if not allowed_ids:
+            return []
+
+        rows = (
+            self.session.execute(
+                select(DocumentChunk, Document)
+                .join(Document, Document.id == DocumentChunk.document_id)
+                .where(
+                    DocumentChunk.tenant_id == tid,
+                    DocumentChunk.document_id.in_(allowed_ids),
+                )
+                .order_by(Document.source_file, DocumentChunk.chunk_index)
+            )
+            .all()
+        )
+        candidates: list[EvidenceCandidate] = []
+        for chunk, doc in rows:
+            emb = tuple(float(x) for x in chunk.embedding) if chunk.embedding is not None else None
+            candidates.append(
+                EvidenceCandidate(
+                    evidence_id=str(chunk.id),
+                    tenant_id=str(chunk.tenant_id),
+                    document_id=str(chunk.document_id),
+                    source_file=doc.source_file,
+                    chunk_index=chunk.chunk_index,
+                    content=chunk.content,
+                    start_position=chunk.start_position,
+                    end_position=chunk.end_position,
+                    classification=doc.classification,
+                    department=doc.department,
+                    embedding=emb,
+                )
+            )
+        return candidates
+
+    def hybrid_search_pgvector(
+        self,
+        *,
+        user: AuthenticatedUser,
+        query_text: str,
+        query_embedding: Sequence[float],
+        top_k: int = 5,
+        candidate_limit: int = 20,
+        rrf_k: int = 60,
+    ) -> list[dict[str, Any]]:
+        """Execute tenant-scoped pgvector + pg_trgm RRF SQL on PostgreSQL."""
+        tid = _to_uuid(user.tenant_id)
+        allowed_ids = self.list_authorized_document_ids(user)
+        if not allowed_ids:
+            return []
+
+        self._bind_rls_if_postgres(tid)
+        sql = text(build_pgvector_hybrid_sql())
+        rows = (
+            self.session.execute(
+                sql,
+                {
+                    "tenant_id": tid,
+                    "allowed_document_ids": allowed_ids,
+                    "query_text": query_text,
+                    "query_embedding": list(query_embedding),
+                    "candidate_limit": candidate_limit,
+                    "rrf_k": rrf_k,
+                    "top_k": top_k,
+                },
+            )
+            .mappings()
+            .all()
+        )
+        return [dict(row) for row in rows]
+
+    def record_audit_event(
+        self,
+        *,
+        tenant_id: str | uuid.UUID | None,
+        user_id: str | uuid.UUID | None,
+        request_id: str,
+        action: str,
+        resource_type: str,
+        resource_id: str | None,
+        outcome: str,
+        details: dict[str, Any] | None = None,
+    ) -> AuditLog:
+        """Append a security/audit event row."""
+        entry = AuditLog(
+            tenant_id=_to_uuid(tenant_id) if tenant_id else None,
+            user_id=_to_uuid(user_id) if user_id else None,
+            request_id=request_id,
+            action=action,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            outcome=outcome,
+            details_json=details or {},
+        )
+        self.session.add(entry)
+        self.session.flush()
+        return entry

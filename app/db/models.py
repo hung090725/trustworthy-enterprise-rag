@@ -152,8 +152,9 @@ class DocumentChunk(Base):
     end_position: Mapped[int] = mapped_column(Integer, nullable=False)
     content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     # Vector dimension defaults to 768 (Ollama nomic-embed-text); populated in Lượt 3.
+    # Uses native pgvector VECTOR(768) on PostgreSQL; JSON fallback is only for in-memory SQLite tests.
     embedding: Mapped[list[float] | None] = mapped_column(
-        Vector(settings.embedding_dimension), nullable=True
+        Vector(settings.embedding_dimension).with_variant(JSON(), "sqlite"), nullable=True
     )
     metadata_json: Mapped[dict[str, Any]] = mapped_column(
         JSON_TYPE, nullable=False, default=dict, server_default="{}"

@@ -1,6 +1,6 @@
 """Pydantic schemas for Evidence-first citation verification endpoints."""
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class EvidenceBlockSchema(BaseModel):
@@ -43,3 +43,32 @@ class VerifyClaimsResponse(BaseModel):
     verification_ratio: float
     verified_claims: list[VerifiedCitationSchema]
     rejected_claims: list[VerifiedCitationSchema]
+
+
+class AskRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=2000)
+    top_k: int = Field(default=3, ge=1, le=10)
+
+    @field_validator("question")
+    @classmethod
+    def _reject_blank_question(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("question must not be blank")
+        return stripped
+
+
+class RetrievedEvidenceSchema(BaseModel):
+    evidence_id: str
+    source_file: str
+    chunk_index: int
+    start_position: int
+    end_position: int
+    lexical_score: float
+    vector_score: float
+    rrf_score: float
+    rank: int
+
+
+class AskResponse(VerifyClaimsResponse):
+    retrieved_evidence: list[RetrievedEvidenceSchema]

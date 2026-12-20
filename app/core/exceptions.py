@@ -77,3 +77,17 @@ class AuthorizationError(DocumentIngestionError):
 
     error_code = "FORBIDDEN"
     status_code = 403
+
+
+class LLMUnavailableError(DocumentIngestionError):
+    """Raised when the local LLM/embedding service (Ollama) cannot be reached."""
+
+    error_code = "LLM_UNAVAILABLE"
+    status_code = 503
+
+
+class LLMOutputError(DocumentIngestionError):
+    """Raised when the LLM returns output that cannot be parsed into structured claims."""
+
+    error_code = "LLM_OUTPUT_INVALID"
+    status_code = 502

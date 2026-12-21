@@ -362,7 +362,7 @@
         form.append("tenant_slug", p.tenant_slug === "other-corp" ? "abc-corp" : p.tenant_slug);
         form.append("classification", document.getElementById("docClass").value);
         form.append("department", document.getElementById("docDept").value);
-        const res = await fetch("/api/v1/ingestion/upload", { method: "POST", body: form });
+        const res = await fetch("/api/v1/ingestion/upload", { method: "POST", headers: authHeaders(), body: form });
         const data = await res.json();
         if (!res.ok) { out.innerHTML = `<span class="status-pill pill-error">${data.error_code}</span> ${data.message}`; return; }
         out.innerHTML = `<strong>${data.source_file}</strong>: ${data.total_chunks} chunks (${data.cleaned_char_count} ký tự)`;

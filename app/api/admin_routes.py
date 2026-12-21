@@ -3,11 +3,12 @@
 import uuid
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.core.config import settings
-from app.core.exceptions import AuthorizationError, DocumentNotFoundError
-from app.core.security import AuthenticatedUser, can_access_document
+from app.core.exceptions import AuthorizationError, DocumentNotFoundError, DocumentReadError
+from app.core.security import AuthenticatedUser, can_access_document, require_roles
 from app.db.models import AuditLog, Document, DocumentChunk, IngestionJob, Tenant, User
 from app.db.session import get_session_factory
 from app.evaluation.metrics import build_mock_corpus_candidates
@@ -267,6 +268,30 @@ def list_users(user: AuthenticatedUser = Depends(resolve_request_user)) -> dict[
 @router.get("/roles", summary="Return RBAC roles and permissions matrix")
 def list_roles() -> dict[str, object]:
     return {"items": list(_ROLE_MATRIX)}
+
+
+class CreateTenantRequest(BaseModel):
+    slug: str = Field(..., min_length=2, max_length=64, pattern=r"^[a-z0-9-]+$")
+    name: str = Field(..., min_length=2, max_length=200)
+
+
+@router.post("/organizations", summary="Provision a new tenant organization (super_admin only)")
+def create_organization(
+    payload: CreateTenantRequest,
+    _user: AuthenticatedUser = Depends(require_roles({"super_admin"})),
+) -> dict[str, object]:
+    """Create a tenant strictly through administrative provisioning (never via upload)."""
+    if not settings.database_url:
+        raise DocumentReadError("DATABASE_URL is not configured.")
+    SessionLocal = get_session_factory()
+    with SessionLocal() as session:
+        existing = session.execute(select(Tenant).where(Tenant.slug == payload.slug)).scalar_one_or_none()
+        if existing is not None:
+            raise DocumentReadError(f"Tenant '{payload.slug}' already exists.")
+        tenant = Tenant(id=uuid.uuid4(), slug=payload.slug, name=payload.name.strip())
+        session.add(tenant)
+        session.commit()
+        return {"id": str(tenant.id), "slug": tenant.slug, "name": tenant.name}
 
 
 @router.get("/organizations", summary="Return active organization / tenant metadata")

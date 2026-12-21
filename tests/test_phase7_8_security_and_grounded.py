@@ -392,3 +392,75 @@ class TestPhase8SecurityEngineering:
 
             audits = session.execute(select(AuditLog).where(AuditLog.action == "document.delete")).scalars().all()
             assert len(audits) == 1
+
+    def test_anonymous_unauthorized_and_cross_tenant_ingestion_blocked(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Base.metadata.create_all(engine)
+        SessionLocal = sessionmaker(bind=engine, expire_on_commit=False, future=True)
+
+        with SessionLocal() as session:
+            t_a = Tenant(id=uuid.uuid4(), slug="tenant-a", name="Tenant A")
+            session.add(t_a)
+            session.commit()
+
+        secured = replace(settings, auth_enabled=True, jwt_secret_key=_TEST_JWT_SECRET, database_url="sqlite://")
+        monkeypatch.setattr("app.core.security.settings", secured)
+        monkeypatch.setattr("app.rag.service.settings", secured)
+        monkeypatch.setattr("app.api.routes.settings", secured)
+        monkeypatch.setattr("app.api.routes.get_session_factory", lambda: SessionLocal)
+
+        class _StubEmbed:
+            def embed(self, texts):
+                return [[0.01] * 768 for _ in texts]
+
+        monkeypatch.setattr("app.api.routes.create_embedding_provider", lambda: _StubEmbed())
+        client = TestClient(app)
+
+        # 1. Anonymous requests must fail with 401 on all ingestion endpoints
+        assert client.get("/api/v1/ingestion/documents").status_code == 401
+        assert client.post("/api/v1/ingestion/file", json={"file_path": "01_quy_trinh_lam_viec.txt"}).status_code == 401
+        assert client.post("/api/v1/ingestion/text", json={"content": "hello", "source_file": "a.txt"}).status_code == 401
+        assert client.post("/api/v1/ingestion/upload", files={"file": ("a.txt", b"hello", "text/plain")}).status_code == 401
+
+        # 2. Viewer role cannot upload/ingest (403)
+        viewer_tok = create_access_token(user_id=str(uuid.uuid4()), tenant_id=str(t_a.id), role="viewer")
+        r_viewer = client.post(
+            "/api/v1/ingestion/upload",
+            headers={"Authorization": f"Bearer {viewer_tok}"},
+            files={"file": ("a.txt", b"hello", "text/plain")},
+        )
+        assert r_viewer.status_code == 403
+
+        # 3. Sales employee cannot upload confidential HR doc (403)
+        sales_tok = create_access_token(
+            user_id=str(uuid.uuid4()), tenant_id=str(t_a.id), role="employee", department="sales"
+        )
+        r_dept = client.post(
+            "/api/v1/ingestion/upload",
+            headers={"Authorization": f"Bearer {sales_tok}"},
+            files={"file": ("hr.txt", b"secret", "text/plain")},
+            data={"classification": "confidential", "department": "hr"},
+        )
+        assert r_dept.status_code == 403
+
+        # 4. Cross-tenant upload attempt must fail with 403 and NEVER auto-create tenant
+        r_cross = client.post(
+            "/api/v1/ingestion/upload",
+            headers={"Authorization": f"Bearer {sales_tok}"},
+            files={"file": ("x.txt", b"cross tenant attempt", "text/plain")},
+            data={"persist_to_db": "true", "tenant_slug": "evil-new-tenant"},
+        )
+        assert r_cross.status_code == 403
+        with SessionLocal() as session:
+            all_tenants = session.execute(select(Tenant)).scalars().all()
+            assert [t.slug for t in all_tenants] == ["tenant-a"]
+
+        # 5. Authorized employee uploading to own JWT tenant succeeds (200)
+        r_ok = client.post(
+            "/api/v1/ingestion/upload",
+            headers={"Authorization": f"Bearer {sales_tok}"},
+            files={"file": ("ok.txt", b"Sales guideline ABC.", "text/plain")},
+            data={"persist_to_db": "true", "classification": "internal"},
+        )
+        assert r_ok.status_code == 200
+        assert r_ok.json()["persisted_to_db"] is True

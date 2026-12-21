@@ -20,6 +20,7 @@ from app.api.schemas import (
 from app.core.config import settings
 from app.core.exceptions import (
     AccessDeniedPathError,
+    AuthorizationError,
     DocumentNotFoundError,
     DocumentReadError,
     EmptyDocumentError,
@@ -29,15 +30,36 @@ from app.core.exceptions import (
 )
 from app.core.security import AuthenticatedUser, require_roles
 from app.db.models import Tenant
-from app.db.repository import DocumentRepository
+from app.db.repository import DocumentRepository, _optional_uuid
 from app.db.session import get_session_factory
 from app.ingestion.chunker import validate_chunk_config
 from app.ingestion.loader import extract_text_from_bytes
 from app.ingestion.pipeline import IngestionPipeline, IngestionResult
 from app.ingestion.security_scan import sanitize_filename
+from app.rag.service import resolve_request_user
 
 router = APIRouter(prefix="/api/v1/ingestion", tags=["Document Ingestion"])
 _UPLOAD_READ_CHUNK_BYTES = 64 * 1024  # 64 KB streaming buffer to avoid unbounded RAM spikes
+_WRITE_ROLES = frozenset({"super_admin", "org_admin", "admin", "department_manager", "employee", "editor"})
+_TENANT_ADMIN_ROLES = frozenset({"super_admin", "org_admin", "admin"})
+
+
+def _enforce_ingestion_write_policy(
+    user: AuthenticatedUser,
+    *,
+    classification: str = "internal",
+    department: str | None = None,
+) -> None:
+    """Enforce RBAC for ingestion/upload when AUTH_ENABLED=true."""
+    if not settings.auth_enabled:
+        return
+    if user.role not in _WRITE_ROLES:
+        raise AuthorizationError("Your role does not have permission to ingest or upload documents.")
+    if classification in {"confidential", "restricted"} and user.role not in _TENANT_ADMIN_ROLES:
+        if not user.department or (department is not None and department != user.department):
+            raise AuthorizationError(
+                "You can only upload confidential/restricted documents for your own department."
+            )
 
 
 def _to_ingest_response(
@@ -109,7 +131,9 @@ async def _read_upload_with_limit(file: UploadFile, max_bytes: int, filename: st
     response_model=DocumentListResponse,
     summary="List available documents",
 )
-def list_available_documents() -> DocumentListResponse:
+def list_available_documents(
+    _user: AuthenticatedUser = Depends(resolve_request_user),
+) -> DocumentListResponse:
     """List supported documents available inside the configured data directory."""
     data_dir = settings.data_dir
     if not data_dir.exists() or not data_dir.is_dir():
@@ -128,6 +152,7 @@ def list_available_documents() -> DocumentListResponse:
     response_model=IngestResponse,
     responses={
         400: {"model": ErrorResponse},
+        401: {"model": ErrorResponse},
         403: {"model": ErrorResponse},
         404: {"model": ErrorResponse},
         413: {"model": ErrorResponse},
@@ -136,8 +161,12 @@ def list_available_documents() -> DocumentListResponse:
     },
     summary="Ingest and chunk a document file from the data directory",
 )
-def ingest_document_file(payload: IngestFileRequest) -> IngestResponse:
+def ingest_document_file(
+    payload: IngestFileRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> IngestResponse:
     """Load, clean, and chunk a document file stored within the configured data directory."""
+    _enforce_ingestion_write_policy(user)
     safe_path = _resolve_safe_document_path(payload.file_path, settings.data_dir)
     pipeline = IngestionPipeline()
     result = pipeline.process_file(
@@ -184,15 +213,17 @@ def delete_document_endpoint(
     response_model=IngestResponse,
     responses={
         400: {"model": ErrorResponse},
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
         413: {"model": ErrorResponse},
         415: {"model": ErrorResponse},
         422: {"model": ErrorResponse},
         503: {"model": ErrorResponse},
     },
-    summary="Upload and ingest a TXT, PDF, or DOCX document",
+    summary="Upload and ingest a TXT, PDF, DOCX, XLSX, MD, HTML, or CSV document",
 )
 async def upload_and_ingest_document(
-    file: UploadFile = File(..., description="UTF-8 .txt file (or .pdf/.docx when enable_office_formats=true)"),
+    file: UploadFile = File(..., description="Document file to ingest"),
     chunk_size: int | None = Form(default=None, description="Optional chunk size (> 0)"),
     chunk_overlap: int | None = Form(default=None, description="Optional chunk overlap (>= 0)"),
     enable_office_formats: bool = Form(
@@ -204,21 +235,28 @@ async def upload_and_ingest_document(
         description="Chunking strategy: fixed | recursive | structure_aware",
     ),
     persist_to_db: bool = Form(default=False, description="Persist chunks + 768d embeddings to PostgreSQL"),
-    tenant_slug: str = Form(default="abc-corp", description="Target tenant slug when persist_to_db=true"),
+    tenant_slug: str = Form(default="abc-corp", description="Demo tenant slug (ignored when AUTH_ENABLED=true)"),
     classification: str = Form(default="internal", description="public | internal | confidential | restricted"),
     department: str | None = Form(default=None, description="Optional owning department for RBAC grants"),
+    user: AuthenticatedUser = Depends(resolve_request_user),
 ) -> IngestResponse:
-    """Upload a document via multipart/form-data, extract & clean text, chunk, and optionally store in PostgreSQL."""
-    resolved_size = chunk_size if chunk_size is not None else settings.default_chunk_size
-    resolved_overlap = chunk_overlap if chunk_overlap is not None else settings.default_chunk_overlap
-    validate_chunk_config(resolved_size, resolved_overlap)
-
-    valid_classifications = {"public", "internal", "confidential", "restricted"}
+    """Upload a document via multipart/form-data, verify RBAC/tenant, extract & clean text, chunk, and optionally store in PostgreSQL."""
     clean_classification = classification.strip().lower()
+    valid_classifications = {"public", "internal", "confidential", "restricted"}
     if clean_classification not in valid_classifications:
         raise DocumentReadError(
             f"Invalid classification '{classification}'. Must be one of: {', '.join(sorted(valid_classifications))}."
         )
+    clean_dept = department.strip().lower() if department and department.strip() else None
+    _enforce_ingestion_write_policy(
+        user,
+        classification=clean_classification,
+        department=clean_dept,
+    )
+
+    resolved_size = chunk_size if chunk_size is not None else settings.default_chunk_size
+    resolved_overlap = chunk_overlap if chunk_overlap is not None else settings.default_chunk_overlap
+    validate_chunk_config(resolved_size, resolved_overlap)
 
     filename = sanitize_filename(file.filename)
 
@@ -258,7 +296,6 @@ async def upload_and_ingest_document(
         except AIProviderError as exc:
             raise LLMUnavailableError("Embedding provider unavailable while indexing uploaded document.") from exc
 
-        clean_dept = department.strip().lower() if department and department.strip() else None
         grants = (
             [("department", clean_dept, "read")]
             if clean_dept and clean_classification in {"confidential", "restricted"}
@@ -276,12 +313,32 @@ async def upload_and_ingest_document(
         }
         SessionLocal = get_session_factory()
         with SessionLocal() as session:
-            slug = tenant_slug.strip().lower() or "abc-corp"
-            tenant = session.execute(select(Tenant).where(Tenant.slug == slug)).scalar_one_or_none()
-            if tenant is None:
-                tenant = Tenant(id=uuid.uuid4(), slug=slug, name=f"Tenant {slug}")
-                session.add(tenant)
-                session.flush()
+            # Resolve tenant strictly from verified JWT when AUTH_ENABLED=true; never auto-create tenants here.
+            if settings.auth_enabled:
+                user_tid = _optional_uuid(user.tenant_id)
+                tenant = (
+                    session.execute(select(Tenant).where(Tenant.id == user_tid)).scalar_one_or_none()
+                    if user_tid is not None
+                    else session.execute(select(Tenant).where(Tenant.slug == user.tenant_id)).scalar_one_or_none()
+                )
+                if tenant is None:
+                    raise AuthorizationError("Authenticated tenant does not exist or is inactive.")
+                requested_slug = tenant_slug.strip().lower()
+                if requested_slug and requested_slug not in {tenant.slug, "abc-corp"}:
+                    raise AuthorizationError("Cross-tenant document upload is forbidden.")
+            else:
+                slug = tenant_slug.strip().lower() or "abc-corp"
+                tenant = session.execute(select(Tenant).where(Tenant.slug == slug)).scalar_one_or_none()
+                if tenant is None:
+                    if slug == "abc-corp":
+                        tenant = Tenant(id=uuid.uuid4(), slug="abc-corp", name="ABC Corporation (Demo)")
+                        session.add(tenant)
+                        session.flush()
+                    else:
+                        raise DocumentNotFoundError(
+                            f"Tenant '{slug}' does not exist. Create tenants via administrative provisioning."
+                        )
+
             repo = DocumentRepository(session)
             doc, _created = repo.save_ingested_document(
                 tenant_id=tenant.id,
@@ -290,6 +347,7 @@ async def upload_and_ingest_document(
                 classification=clean_classification,
                 department=clean_dept,
                 mime_type=mime_map.get(extension, "application/octet-stream"),
+                created_by_user_id=_optional_uuid(user.user_id),
                 embeddings=vectors,
                 grants=grants,
                 request_id="web-upload",
@@ -311,13 +369,19 @@ async def upload_and_ingest_document(
     response_model=IngestResponse,
     responses={
         400: {"model": ErrorResponse},
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
         413: {"model": ErrorResponse},
         422: {"model": ErrorResponse},
     },
     summary="Clean and chunk raw text directly",
 )
-def ingest_raw_text(payload: IngestTextRequest) -> IngestResponse:
+def ingest_raw_text(
+    payload: IngestTextRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> IngestResponse:
     """Clean and chunk an inline text payload without reading from disk."""
+    _enforce_ingestion_write_policy(user)
     content_size = len(payload.content.encode("utf-8"))
     if content_size > settings.max_file_size_bytes:
         raise PayloadTooLargeError(
@@ -332,33 +396,3 @@ def ingest_raw_text(payload: IngestTextRequest) -> IngestResponse:
         chunk_overlap=payload.chunk_overlap,
     )
     return _to_ingest_response(result)
-
-
-@router.delete(
-    "/documents/{document_id}",
-    summary="Securely delete a tenant-owned document (admin/org_admin/super_admin only)",
-)
-def delete_document_endpoint(
-    document_id: str,
-    user: AuthenticatedUser = Depends(require_roles({"super_admin", "org_admin", "admin"})),
-) -> dict[str, str]:
-    """Delete a document strictly inside caller tenant and log the action."""
-    if not settings.database_url:
-        raise DocumentReadError("DATABASE_URL is not configured.")
-    try:
-        parsed_id = uuid.UUID(document_id)
-    except ValueError as exc:
-        raise DocumentReadError("Invalid document_id UUID.") from exc
-
-    SessionLocal = get_session_factory()
-    with SessionLocal() as session:
-        repo = DocumentRepository(session)
-        deleted = repo.delete_document_securely(
-            user=user,
-            document_id=parsed_id,
-            request_id="api-delete",
-        )
-        if not deleted:
-            raise DocumentNotFoundError("Document not found in your organization.")
-        session.commit()
-    return {"status": "deleted", "document_id": str(parsed_id)}

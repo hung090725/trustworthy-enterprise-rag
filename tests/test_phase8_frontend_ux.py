@@ -25,10 +25,17 @@ def test_portal_ui_uses_strict_csp_external_js_and_xss_escaping() -> None:
     assert "script-src 'self' 'unsafe-inline'" not in csp
 
     html = resp.text
+    assert '<link rel="stylesheet" href="/static/styles.css" />' in html
     assert '<script src="/static/app.js"></script>' in html
     assert "onclick=" not in html
     assert 'role="tablist"' in html
     assert 'role="tab"' in html
+    assert 'id="tab-guide"' in html
+    assert "Hướng dẫn sử dụng" in html
+    assert 'id="bgUploadToggle"' in html
+    assert 'id="ocrUploadToggle"' in html
+
+    assert client.get("/static/styles.css").status_code == 200
 
     js_resp = client.get("/static/app.js")
     assert js_resp.status_code == 200

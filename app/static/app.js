@@ -1,4 +1,4 @@
-/* Strict CSP external script for Trustworthy Enterprise RAG Portal (zero inline eval/handlers). */
+/* Strict CSP external script for Trustworthy Enterprise RAG Portal (zero inline handlers). */
 let PROFILES = [];
 let JWT_TOKEN = "";
 let DOC_PAGE = 1;
@@ -32,6 +32,7 @@ function switchTab(tabId, btn) {
     btn.classList.add("active");
     btn.setAttribute("aria-selected", "true");
   }
+  if (tabId === "chat") loadChatHistory();
   if (tabId === "docs") {
     loadDocuments(DOC_PAGE);
     loadJobs();
@@ -42,7 +43,8 @@ function switchTab(tabId, btn) {
 }
 
 function selectedProfile() {
-  const id = document.getElementById("profileSelect").value;
+  const sel = document.getElementById("profileSelect");
+  const id = sel ? sel.value : "";
   return (
     PROFILES.find((p) => p.id === id) || {
       tenant_slug: "abc-corp",
@@ -100,98 +102,26 @@ async function loadInit() {
   } catch {}
 }
 
-async function askQuestion() {
-  const q = document.getElementById("questionInput").value.trim();
-  const box = document.getElementById("askResult");
-  const btn = document.getElementById("askBtn");
-  if (!q) {
-    box.innerHTML = '<div class="answer-box">Vui lòng nhập câu hỏi.</div>';
-    return;
-  }
-  const p = selectedProfile();
-  btn.disabled = true;
-  box.innerHTML =
-    '<div class="muted" style="margin-top:10px">Đang truy xuất theo quyền RBAC &amp; kiểm chứng trích dẫn...</div>';
-  try {
-    const res = await fetch("/api/v1/rag/ask", {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({
-        question: q,
-        top_k: 3,
-        use_db: document.getElementById("useDbToggle").checked,
-        tenant_slug: p.tenant_slug,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      box.innerHTML = `<div style="margin-top:10px"><span class="status-pill pill-error">${escapeHtml(
-        data.error_code || res.status
-      )}</span> ${escapeHtml(data.message || "")}</div>`;
-      return;
-    }
-    const pillCls = data.status === "verified" ? "pill-verified" : "pill-insufficient";
-    const claimsHtml = (data.verified_claims || [])
-      .map(
-        (c) =>
-          `<div class="citation">
-            <div><strong>Citation Viewer:</strong> <code>${escapeHtml(
-              c.source_location || c.source_file + "#chunk-" + c.chunk_index
-            )}</code> | Loại: <code>${escapeHtml(c.evidence_type || "direct_evidence")}</code></div>
-            <div><strong>Trích nguyên văn:</strong> "${escapeHtml(c.quote)}"</div>
-          </div>`
-      )
-      .join("");
-    const warn = data.has_contradiction
-      ? `<div class="status-pill pill-error" style="margin-top:8px">Cảnh báo mâu thuẫn: ${escapeHtml(
-          data.contradiction_note
-        )}</div>`
-      : "";
-    box.innerHTML = `
-      <div style="margin-top:10px">
-        <span class="status-pill ${pillCls}">${escapeHtml(data.status)}</span>
-        <span class="muted">Nguồn: <code>${escapeHtml(data.data_source)}</code> | Quyền: <code>${escapeHtml(
-      data.active_tenant
-    )}/${escapeHtml(data.active_role)}</code> | Kiểm chứng: ${Math.round(
-      (data.verification_ratio || 0) * 100
-    )}%</span>
-      </div>
-      ${warn}
-      <div class="answer-box">${escapeHtml(data.answer)}</div>
-      <div class="row" id="feedbackRow">
-        <span class="muted">Đánh giá câu trả lời:</span>
-        <button class="secondary" data-feedback="helpful" data-msg-id="${escapeHtml(data.message_id || "")}">Hữu ích</button>
-        <button class="secondary" data-feedback="inaccurate" data-msg-id="${escapeHtml(data.message_id || "")}">Chưa chính xác</button>
-      </div>
-      ${claimsHtml}
-    `;
-    CHAT_HISTORY.unshift({ q, status: data.status, answer: data.answer });
-    renderChatHistory(CHAT_HISTORY);
-  } catch {
-    box.innerHTML = renderErrorWithRetry("Lỗi kết nối mạng hoặc máy chủ không phản hồi.", "askQuestion");
-  } finally {
-    btn.disabled = false;
-  }
-}
-
 function renderChatHistory(items) {
   const box = document.getElementById("chatHistoryBox");
   if (!items || !items.length) {
-    box.textContent = "Chưa có lịch sử hội thoại.";
+    box.innerHTML = '<div class="empty-state">Chưa có lịch sử hội thoại trong cơ sở dữ liệu.</div>';
     return;
   }
   box.innerHTML =
-    "<strong>Lịch sử hội thoại (" +
-    items.length +
-    "):</strong>" +
+    `<div class="muted" style="margin-bottom:6px">Hiển thị ${items.length} trao đổi gần nhất:</div>` +
     items
-      .slice(0, 6)
-      .map(
-        (h) =>
-          `<div class="citation"><strong>Q:</strong> ${escapeHtml(
-            h.question || h.q || ""
-          )} <span class="status-pill">${escapeHtml(h.status || "")}</span></div>`
-      )
+      .slice(0, 8)
+      .map((h) => {
+        const cls = h.status === "verified" ? "pill-verified" : "pill-insufficient";
+        return `<div class="citation">
+          <div><strong>Q:</strong> ${escapeHtml(h.question || h.q || "")}</div>
+          <div class="row" style="margin-top:6px;justify-content:space-between">
+            <span class="status-pill ${cls}">${escapeHtml(h.status || "")}</span>
+            <span class="muted">${escapeHtml((h.created_at || "Phiên hiện tại").slice(0, 19).replace("T", " "))}</span>
+          </div>
+        </div>`;
+      })
       .join("");
 }
 
@@ -206,6 +136,81 @@ async function loadChatHistory() {
     const data = await res.json();
     if (data.items && data.items.length) renderChatHistory(data.items);
   } catch {}
+}
+
+async function askQuestion() {
+  const q = document.getElementById("questionInput").value.trim();
+  const box = document.getElementById("askResult");
+  const btn = document.getElementById("askBtn");
+  if (!q) {
+    box.innerHTML = '<div class="answer-box">Vui lòng nhập câu hỏi trước khi gửi.</div>';
+    return;
+  }
+  const p = selectedProfile();
+  btn.disabled = true;
+  box.innerHTML =
+    '<div class="muted" style="margin-top:12px">Đang truy xuất theo quyền RBAC &amp; kiểm chứng trích dẫn...</div>';
+  try {
+    const res = await fetch("/api/v1/rag/ask", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        question: q,
+        top_k: 3,
+        use_db: document.getElementById("useDbToggle").checked,
+        tenant_slug: p.tenant_slug,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      box.innerHTML = `<div style="margin-top:12px"><span class="status-pill pill-error">${escapeHtml(
+        data.error_code || res.status
+      )}</span> ${escapeHtml(data.message || "")}</div>`;
+      return;
+    }
+    const pillCls = data.status === "verified" ? "pill-verified" : "pill-insufficient";
+    const claimsHtml = (data.verified_claims || [])
+      .map(
+        (c) =>
+          `<div class="citation">
+            <div><strong>Citation Viewer:</strong> <code>${escapeHtml(
+              c.source_location || c.source_file + "#chunk-" + c.chunk_index
+            )}</code> <span class="status-pill">${escapeHtml(c.evidence_type || "direct_evidence")}</span></div>
+            <div class="citation-quote">"${escapeHtml(c.quote)}"</div>
+          </div>`
+      )
+      .join("");
+    const warn = data.has_contradiction
+      ? `<div class="status-pill pill-error" style="margin-top:8px">Cảnh báo mâu thuẫn: ${escapeHtml(
+          data.contradiction_note
+        )}</div>`
+      : "";
+    box.innerHTML = `
+      <div class="row" style="margin-top:12px">
+        <span class="status-pill ${pillCls}">${escapeHtml(data.status)}</span>
+        <span class="muted">Nguồn: <code>${escapeHtml(data.data_source)}</code> · Quyền: <code>${escapeHtml(
+      data.active_tenant
+    )}/${escapeHtml(data.active_role)}</code> · Kiểm chứng: <strong>${Math.round(
+      (data.verification_ratio || 0) * 100
+    )}%</strong></span>
+      </div>
+      ${warn}
+      <div class="answer-box">${escapeHtml(data.answer)}</div>
+      <div class="row" id="feedbackRow">
+        <span class="muted">Đánh giá câu trả lời:</span>
+        <button class="secondary" data-feedback="helpful" data-msg-id="${escapeHtml(data.message_id || "")}">Hữu ích</button>
+        <button class="secondary" data-feedback="inaccurate" data-msg-id="${escapeHtml(data.message_id || "")}">Chưa chính xác</button>
+      </div>
+      ${claimsHtml}
+    `;
+    CHAT_HISTORY.unshift({ question: q, status: data.status, answer: data.answer });
+    if (data.message_id) loadChatHistory();
+    else renderChatHistory(CHAT_HISTORY);
+  } catch {
+    box.innerHTML = renderErrorWithRetry("Lỗi kết nối mạng hoặc máy chủ không phản hồi.", "askQuestion");
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 async function recordFeedback(rating, msgId) {
@@ -228,17 +233,45 @@ async function recordFeedback(rating, msgId) {
   }
 }
 
+async function pollBackgroundJob(jobId, outEl) {
+  for (let i = 0; i < 30; i++) {
+    await new Promise((r) => setTimeout(r, 400));
+    try {
+      const res = await fetch(`/api/v1/ingestion/jobs/${encodeURIComponent(jobId)}`, { headers: authHeaders() });
+      if (!res.ok) break;
+      const st = await res.json();
+      if (st.state === "completed") {
+        outEl.innerHTML = `<span class="status-pill pill-verified">Hoàn tất nền</span> <strong>${escapeHtml(
+          st.source_file
+        )}</strong>: ${escapeHtml(st.total_chunks)} chunks.`;
+        loadDocuments(1);
+        loadJobs();
+        return;
+      }
+      if (st.state === "failed" || st.state === "dead_letter") {
+        outEl.innerHTML = `<span class="status-pill pill-error">${escapeHtml(st.state)}</span> ${escapeHtml(
+          st.last_error || "Lỗi xử lý nền"
+        )}`;
+        return;
+      }
+    } catch {
+      break;
+    }
+  }
+}
+
 async function uploadDoc() {
   const fileInput = document.getElementById("fileInput");
   const out = document.getElementById("uploadResult");
   const btn = document.getElementById("uploadBtn");
   if (!fileInput.files.length) {
-    out.textContent = "Hãy chọn file trước.";
+    out.innerHTML = '<span class="status-pill pill-insufficient">Thiếu tệp</span> Hãy chọn tệp trước khi Upload.';
     return;
   }
   const p = selectedProfile();
+  const isBg = document.getElementById("bgUploadToggle").checked;
   btn.disabled = true;
-  out.textContent = "Đang xử lý & tạo embedding...";
+  out.textContent = isBg ? "Đang đẩy tệp vào hàng đợi nền..." : "Đang phân tích, cắt chunk & tạo embedding 768d...";
   try {
     const form = new FormData();
     form.append("file", fileInput.files[0]);
@@ -247,9 +280,12 @@ async function uploadDoc() {
     form.append("chunk_strategy", document.getElementById("chunkStrategy").value);
     form.append("enable_office_formats", "true");
     form.append("persist_to_db", document.getElementById("persistDbToggle").checked ? "true" : "false");
+    form.append("background", isBg ? "true" : "false");
+    form.append("enable_ocr", document.getElementById("ocrUploadToggle").checked ? "true" : "false");
     form.append("tenant_slug", p.tenant_slug === "other-corp" ? "abc-corp" : p.tenant_slug);
     form.append("classification", document.getElementById("docClass").value);
     form.append("department", document.getElementById("docDept").value);
+
     const res = await fetch("/api/v1/ingestion/upload", { method: "POST", headers: authHeaders(), body: form });
     const data = await res.json();
     if (!res.ok) {
@@ -258,9 +294,14 @@ async function uploadDoc() {
       )}</span> ${escapeHtml(data.message)}`;
       return;
     }
-    out.innerHTML = `<strong>${escapeHtml(data.source_file)}</strong>: ${escapeHtml(
-      data.total_chunks
-    )} chunks (${escapeHtml(data.cleaned_char_count)} ký tự)`;
+    if (isBg && data.job_id) {
+      out.innerHTML = `<span class="status-pill">Đã xếp hàng nền</span> Job <code>${escapeHtml(data.job_id)}</code> đang xử lý...`;
+      pollBackgroundJob(data.job_id, out);
+      return;
+    }
+    out.innerHTML = `<span class="status-pill pill-verified">Thành công</span> <strong>${escapeHtml(
+      data.source_file
+    )}</strong>: ${escapeHtml(data.total_chunks)} chunks (${escapeHtml(data.cleaned_char_count)} ký tự)`;
     loadDocuments(1);
     loadJobs();
   } catch {
@@ -283,17 +324,18 @@ async function loadDocuments(page = 1) {
       return;
     }
     if (!data.items || !data.items.length) {
-      box.textContent = "Không có tài liệu phù hợp hoặc bạn không có quyền.";
+      box.innerHTML = '<div class="empty-state">Không có tài liệu phù hợp hoặc vai trò hiện tại không có quyền xem.</div>';
+      document.getElementById("docPager").innerHTML = "";
       return;
     }
     box.innerHTML =
-      `<table><tr><th>Tên file</th><th>Phân loại</th><th>Phòng</th><th></th></tr>` +
+      `<table><tr><th>Tên file</th><th>Phân loại</th><th>Phòng</th><th>Thao tác</th></tr>` +
       data.items
         .map(
           (d) =>
-            `<tr><td><code>${escapeHtml(d.source_file)}</code></td><td>${escapeHtml(
+            `<tr><td><code>${escapeHtml(d.source_file)}</code></td><td><span class="status-pill">${escapeHtml(
               d.classification
-            )}</td><td>${escapeHtml(d.department || "-")}</td><td><button class="secondary" data-doc-id="${escapeHtml(
+            )}</span></td><td>${escapeHtml(d.department || "-")}</td><td><button class="secondary" data-doc-id="${escapeHtml(
               d.id
             )}">Chi tiết</button></td></tr>`
         )
@@ -301,7 +343,7 @@ async function loadDocuments(page = 1) {
       `</table>`;
     const pages = Math.max(1, Math.ceil(data.total / 5));
     document.getElementById("docPager").innerHTML =
-      `<span class="muted">Trang ${page}/${pages}</span>` +
+      `<span class="muted">Trang ${page}/${pages} (${data.total} tài liệu)</span>` +
       (page > 1 ? `<button class="secondary" data-page="${page - 1}">Trước</button>` : "") +
       (page < pages ? `<button class="secondary" data-page="${page + 1}">Sau</button>` : "");
   } catch {
@@ -322,7 +364,9 @@ async function viewDoc(id) {
       return;
     }
     box.innerHTML =
-      `<div><strong>${escapeHtml(data.source_file)}</strong> (${escapeHtml(data.classification)})</div>` +
+      `<div style="margin-bottom:8px"><strong>${escapeHtml(data.source_file)}</strong> <span class="status-pill">${escapeHtml(
+        data.classification
+      )}</span></div>` +
       (data.chunks || [])
         .slice(0, 5)
         .map(
@@ -343,11 +387,11 @@ async function loadJobs() {
     const res = await fetch("/api/v1/admin/jobs", { headers: authHeaders() });
     const data = await res.json();
     if (!res.ok) {
-      box.textContent = data.message || "Không thể tải ingestion jobs.";
+      box.innerHTML = `<div class="empty-state">${escapeHtml(data.message || "Không thể tải ingestion jobs.")}</div>`;
       return;
     }
     if (!data.items || !data.items.length) {
-      box.textContent = "Chưa có ingestion job nào trong DB.";
+      box.innerHTML = '<div class="empty-state">Chưa có ingestion job nào trong DB.</div>';
       return;
     }
     box.innerHTML =
@@ -356,9 +400,9 @@ async function loadJobs() {
         .slice(0, 8)
         .map(
           (j) =>
-            `<tr><td><code>${escapeHtml(j.source_file)}</code></td><td>${escapeHtml(
+            `<tr><td><code>${escapeHtml(j.source_file)}</code></td><td><span class="status-pill pill-verified">${escapeHtml(
               j.status
-            )}</td><td>${escapeHtml(j.total_chunks)}</td></tr>`
+            )}</span></td><td>${escapeHtml(j.total_chunks)}</td></tr>`
         )
         .join("") +
       `</table>`;
@@ -370,13 +414,20 @@ async function loadJobs() {
 async function loadMetrics() {
   const box = document.getElementById("metricsBox");
   try {
-    const res = await fetch("/metrics");
+    const res = await fetch("/metrics", { headers: authHeaders() });
     const m = await res.json();
+    if (!res.ok) {
+      box.innerHTML = `<div class="empty-state">${escapeHtml(m.message || "Cần quyền xem /metrics.")}</div>`;
+      return;
+    }
+    const cost = m.cost_and_tokens || {};
     box.innerHTML = `
-      <div class="kpi"><div class="val">${escapeHtml(m.http.total_requests)}</div><div class="lbl">HTTP Requests (${escapeHtml(m.http.avg_latency_ms)} ms)</div></div>
-      <div class="kpi"><div class="val">${escapeHtml(m.embedding.calls_total)}</div><div class="lbl">Embedding Calls (${escapeHtml(m.circuit_breakers.embedding)})</div></div>
-      <div class="kpi"><div class="val">${escapeHtml(m.llm.calls_total)}</div><div class="lbl">LLM Calls (${escapeHtml(m.circuit_breakers.llm)})</div></div>
+      <div class="kpi"><div class="val">${escapeHtml(m.http.total_requests)}</div><div class="lbl">HTTP Requests (${escapeHtml(m.http.avg_latency_ms)} ms avg)</div></div>
+      <div class="kpi"><div class="val">${escapeHtml(m.embedding.calls_total)}</div><div class="lbl">Embedding Calls (CB: ${escapeHtml(m.circuit_breakers.embedding)})</div></div>
+      <div class="kpi"><div class="val">${escapeHtml(m.llm.calls_total)}</div><div class="lbl">LLM Calls (CB: ${escapeHtml(m.circuit_breakers.llm)})</div></div>
       <div class="kpi"><div class="val">${escapeHtml(m.rag.verified)} / ${escapeHtml(m.rag.insufficient_evidence)}</div><div class="lbl">Verified / Abstained</div></div>
+      <div class="kpi"><div class="val">${escapeHtml((cost.llm_input_tokens_total || 0) + (cost.llm_output_tokens_total || 0))}</div><div class="lbl">LLM Tokens (In + Out)</div></div>
+      <div class="kpi"><div class="val">$${escapeHtml(cost.estimated_cost_usd_total || 0)}</div><div class="lbl">Estimated Cost (USD)</div></div>
     `;
   } catch {
     box.textContent = "Không thể tải chỉ số hệ thống.";
@@ -385,7 +436,7 @@ async function loadMetrics() {
 
 async function runEvalSummary() {
   const box = document.getElementById("evalResultBox");
-  box.textContent = "Đang chạy bộ kiểm chuẩn...";
+  box.textContent = "Đang chạy bộ kiểm chuẩn Golden QA...";
   try {
     const res = await fetch("/api/v1/rag/eval/summary", { headers: authHeaders() });
     const d = await res.json();
@@ -393,12 +444,18 @@ async function runEvalSummary() {
       box.innerHTML = renderErrorWithRetry(d.message || "Không có quyền hoặc lỗi eval.", "runEvalSummary");
       return;
     }
-    box.innerHTML = `<div class="grid4">
-      <div class="kpi"><div class="val">${escapeHtml(d.mean_recall_at_k)}</div><div class="lbl">Recall@${escapeHtml(d.top_k)}</div></div>
-      <div class="kpi"><div class="val">${escapeHtml(d.mean_mrr)}</div><div class="lbl">MRR</div></div>
-      <div class="kpi"><div class="val">${escapeHtml(d.mean_ndcg_at_k)}</div><div class="lbl">NDCG@${escapeHtml(d.top_k)}</div></div>
-      <div class="kpi"><div class="val">${escapeHtml(d.abstention_accuracy)}</div><div class="lbl">Abstention Acc (${d.passed_gate ? "PASS" : "FAIL"})</div></div>
-    </div>`;
+    const gateCls = d.passed_gate ? "pill-verified" : "pill-error";
+    box.innerHTML = `
+      <div class="row" style="margin-top:0;margin-bottom:10px">
+        <span class="status-pill ${gateCls}">${d.passed_gate ? "PASSED GATE" : "FAILED GATE"}</span>
+        <span class="muted">Dataset: <code>${escapeHtml(d.dataset_name)}</code> (${escapeHtml(d.total_cases)} cases · ${escapeHtml(d.avg_latency_ms)} ms avg)</span>
+      </div>
+      <div class="grid4">
+        <div class="kpi"><div class="val">${escapeHtml(d.mean_recall_at_k)}</div><div class="lbl">Recall@${escapeHtml(d.top_k)}</div></div>
+        <div class="kpi"><div class="val">${escapeHtml(d.mean_mrr)}</div><div class="lbl">MRR</div></div>
+        <div class="kpi"><div class="val">${escapeHtml(d.mean_ndcg_at_k)}</div><div class="lbl">NDCG@${escapeHtml(d.top_k)}</div></div>
+        <div class="kpi"><div class="val">${escapeHtml(d.abstention_accuracy)}</div><div class="lbl">Abstention Accuracy</div></div>
+      </div>`;
   } catch {
     box.innerHTML = renderErrorWithRetry("Lỗi kết nối khi chạy đánh giá.", "runEvalSummary");
   }
@@ -410,7 +467,9 @@ async function loadEvalHistory() {
     if (!res.ok) return;
     const d = await res.json();
     if (!d.total_runs) return;
-    document.getElementById("evalResultBox").textContent = `Đã lưu ${d.total_runs} phiên bản đánh giá.`;
+    document.getElementById("evalResultBox").innerHTML = `<div class="empty-state">Đã lưu <strong>${escapeHtml(
+      d.total_runs
+    )}</strong> phiên bản đánh giá. Bấm <strong>Chạy Benchmark Golden QA</strong> để đo lại ngay.</div>`;
   } catch {}
 }
 
@@ -431,8 +490,8 @@ async function loadAdminPanels() {
     document.getElementById("usersBox").innerHTML = uRes.ok
       ? (u.items || [])
           .map((x) => `<div>• ${escapeHtml(x.email)} (<code>${escapeHtml(x.role)}</code>)</div>`)
-          .join("") || "Chưa có user DB."
-      : escapeHtml(u.message);
+          .join("") || '<div class="empty-state">Chưa có tài khoản trong DB.</div>'
+      : `<div class="empty-state">${escapeHtml(u.message)}</div>`;
     document.getElementById("rolesBox").innerHTML = (r.items || [])
       .map(
         (x) =>
@@ -456,11 +515,11 @@ async function loadAdminPanels() {
                 x.request_id
               )})</div>`
           )
-          .join("") || "Chưa có log."
-      : escapeHtml(a.message);
+          .join("") || '<div class="empty-state">Chưa có bản ghi audit log.</div>'
+      : `<div class="empty-state">${escapeHtml(a.message)}</div>`;
     document.getElementById("settingsBox").innerHTML = sRes.ok
-      ? `<pre style="margin:0;font-size:12px">${escapeHtml(JSON.stringify(s, null, 2))}</pre>`
-      : escapeHtml(s.message);
+      ? `<pre style="margin:0;font-size:12px;overflow:auto">${escapeHtml(JSON.stringify(s, null, 2))}</pre>`
+      : `<div class="empty-state">${escapeHtml(s.message)}</div>`;
   } catch {
     document.getElementById("usersBox").textContent = "Lỗi kết nối khi tải bảng quản trị.";
   }
@@ -488,8 +547,9 @@ async function doLogin() {
     JWT_TOKEN = d.access_token;
     document.getElementById("authBadge").textContent = `JWT: ${d.role}`;
     document.getElementById("authBadge").className = "badge ok";
-    msg.textContent = "Đăng nhập thành công!";
+    msg.innerHTML = '<span class="status-pill pill-verified">Đăng nhập thành công!</span>';
     updateProfileNote();
+    loadChatHistory();
   } catch {
     msg.textContent = "Lỗi kết nối khi đăng nhập.";
   }
@@ -501,13 +561,18 @@ async function doLogout() {
   } catch {}
   JWT_TOKEN = "";
   document.getElementById("authBadge").textContent = "Chế độ Demo RBAC";
-  document.getElementById("authBadge").className = "badge";
+  document.getElementById("authBadge").className = "badge info";
   document.getElementById("loginMsg").textContent = "Đã thu hồi phiên đăng nhập.";
+  updateProfileNote();
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  document.getElementById("profileSelect").addEventListener("change", updateProfileNote);
+  document.getElementById("profileSelect").addEventListener("change", () => {
+    updateProfileNote();
+    loadChatHistory();
+  });
   document.getElementById("askBtn").addEventListener("click", askQuestion);
+  document.getElementById("refreshHistoryBtn").addEventListener("click", loadChatHistory);
   document.getElementById("uploadBtn").addEventListener("click", uploadDoc);
   document.getElementById("docSearchBtn").addEventListener("click", () => loadDocuments(1));
   document.getElementById("refreshMetricsBtn").addEventListener("click", loadMetrics);
@@ -515,6 +580,10 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("evalHistoryBtn").addEventListener("click", loadEvalHistory);
   document.getElementById("loginBtn").addEventListener("click", doLogin);
   document.getElementById("logoutBtn").addEventListener("click", doLogout);
+  document.getElementById("quickGuideBtn").addEventListener("click", () => {
+    const guideBtn = document.querySelector('#mainNav button[data-tab="guide"]');
+    switchTab("guide", guideBtn);
+  });
 
   document.querySelectorAll("#mainNav button[data-tab]").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab, btn));

@@ -1,10 +1,14 @@
 """FastAPI router for Evidence-first question answering and citation verification."""
 
+from dataclasses import asdict
+from pathlib import Path
+
 from fastapi import APIRouter, Depends
 
 from app.ai.ollama_client import LLMProvider
 from app.api.schemas import ErrorResponse
 from app.core.security import AuthenticatedUser
+from app.evaluation.dashboard import detect_quality_degradation, list_evaluation_runs
 from app.evaluation.regression import run_regression_suite
 from app.rag.evidence_first import (
     ClaimDraft,
@@ -83,6 +87,26 @@ def verify_claims_endpoint(payload: VerifyClaimsRequest) -> VerifyClaimsResponse
 def eval_summary_endpoint() -> dict[str, object]:
     """Return quantitative retrieval & abstention metrics on the golden dataset."""
     return run_regression_suite().to_dict()
+
+
+@router.get(
+    "/eval/history",
+    summary="List persisted evaluation runs and detect quality degradation",
+)
+def eval_history_endpoint() -> dict[str, object]:
+    """Return evaluation run history and automatic comparison of the two most recent runs."""
+    history_dir = Path(__file__).resolve().parent.parent.parent / "data" / "eval" / "history"
+    runs = list_evaluation_runs(history_dir)
+    degradation = (
+        detect_quality_degradation(baseline=runs[1], candidate=runs[0])
+        if len(runs) >= 2
+        else None
+    )
+    return {
+        "total_runs": len(runs),
+        "runs": [asdict(r) for r in runs],
+        "latest_comparison": degradation,
+    }
 
 
 @router.get(

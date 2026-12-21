@@ -35,6 +35,17 @@ def _to_uuid(value: str | uuid.UUID) -> uuid.UUID:
     return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
 
 
+def _optional_uuid(value: str | uuid.UUID | None) -> uuid.UUID | None:
+    if value is None:
+        return None
+    if isinstance(value, uuid.UUID):
+        return value
+    try:
+        return uuid.UUID(str(value))
+    except ValueError:
+        return None
+
+
 class DocumentRepository:
     """Tenant-scoped repository managing documents, chunks, grants, embeddings, and audit logs."""
 
@@ -376,7 +387,7 @@ class DocumentRepository:
         """Append a security/audit event row."""
         entry = AuditLog(
             tenant_id=_to_uuid(tenant_id) if tenant_id else None,
-            user_id=_to_uuid(user_id) if user_id else None,
+            user_id=_optional_uuid(user_id),
             request_id=request_id,
             action=action,
             resource_type=resource_type,

@@ -92,9 +92,9 @@ def verify_file_signature(raw_bytes: bytes, extension: str, filename: str) -> No
             raise DocumentReadError(f"File '{filename}' does not match PDF file signature (%PDF-).")
         return
 
-    if ext == ".docx":
+    if ext in {".docx", ".xlsx"}:
         if not raw_bytes.startswith(b"PK\x03\x04"):
-            raise DocumentReadError(f"File '{filename}' does not match DOCX/ZIP file signature.")
+            raise DocumentReadError(f"File '{filename}' does not match {ext.upper().lstrip('.')}/ZIP file signature.")
         check_zip_archive_safety(raw_bytes, filename)
         return
 

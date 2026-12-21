@@ -160,6 +160,90 @@ class StructuredChunk:
     strategy: str = "fixed"
 
 
+def _find_preferred_boundary_end(
+    text: str,
+    *,
+    start: int,
+    candidate_end: int,
+    min_end: int,
+    strategy: str,
+) -> int:
+    """Prefer natural structural/recursive boundaries (headings, paragraphs, lines, sentences) before word split."""
+    if candidate_end >= len(text):
+        return len(text)
+
+    window = text[min_end:candidate_end]
+    if strategy == "structure_aware":
+        # Prefer splitting right before a new Markdown heading or PDF page marker.
+        for match in re.finditer(r"\n(?=#{1,4}\s+|\[\[PAGE:\d+\]\])", window):
+            pos = min_end + match.start() + 1
+            if pos > min_end:
+                return pos
+
+    # Recursive hierarchy: paragraph break -> newline (preserves table rows) -> sentence end -> word boundary.
+    for sep in ("\n\n", "\n", ". ", "! ", "? "):
+        rel = window.rfind(sep)
+        if rel != -1:
+            pos = min_end + rel + len(sep)
+            if pos > min_end:
+                return pos
+
+    return _find_word_boundary_end(text, start=start, candidate_end=candidate_end, min_end=min_end)
+
+
+def _chunk_with_strategy(
+    text: str,
+    source_file: str,
+    chunk_size: int,
+    chunk_overlap: int,
+    strategy: str,
+) -> list[TextChunk]:
+    """Split text using recursive or structure-aware boundary selection while preserving exact offsets."""
+    text_length = len(text)
+    if text_length <= chunk_size:
+        return [
+            TextChunk(
+                source_file=source_file,
+                chunk_index=0,
+                content=text,
+                start_position=0,
+                end_position=text_length,
+            )
+        ]
+
+    chunks: list[TextChunk] = []
+    start = 0
+    chunk_index = 0
+    while start < text_length:
+        candidate_end = min(start + chunk_size, text_length)
+        min_end = min(text_length, start + max(chunk_overlap + 1, chunk_size // 2))
+        end = _find_preferred_boundary_end(
+            text,
+            start=start,
+            candidate_end=candidate_end,
+            min_end=min_end,
+            strategy=strategy,
+        )
+        chunks.append(
+            TextChunk(
+                source_file=source_file,
+                chunk_index=chunk_index,
+                content=text[start:end],
+                start_position=start,
+                end_position=end,
+            )
+        )
+        chunk_index += 1
+        if end >= text_length:
+            break
+        if chunk_overlap == 0:
+            start = end
+        else:
+            raw_next = max(start + 1, end - chunk_overlap)
+            start = _find_word_boundary_next_start(text, current_start=start, target_next=raw_next, current_end=end)
+    return chunks
+
+
 def chunk_structured_document(
     text: str,
     source_file: str,
@@ -168,7 +252,7 @@ def chunk_structured_document(
     *,
     strategy: str = "structure_aware",
 ) -> list[StructuredChunk]:
-    """Chunk a document while preserving active Markdown/DOCX headings, PDF pages, and content hashes.
+    """Chunk a document while preserving active Markdown/DOCX/XLSX headings, PDF pages, and content hashes.
 
     Strategies: 'fixed', 'recursive', 'structure_aware'.
     """
@@ -208,26 +292,29 @@ def chunk_structured_document(
                 heading_markers.append((cursor, hm.group(2).strip()))
         cursor += len(line)
 
-    base_chunks = chunk_text(
+    base_chunks = _chunk_with_strategy(
         text=text,
         source_file=source_file,
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap,
+        strategy=strategy,
     )
 
-    def _latest(markers: list[tuple[int, object]], pos: int) -> object | None:
+    def _resolve_marker(markers: list[tuple[int, object]], start_pos: int, end_pos: int) -> object | None:
         val: object | None = None
         for m_pos, m_val in markers:
-            if m_pos <= pos:
+            if m_pos <= start_pos:
                 val = m_val
-            else:
+            elif start_pos < m_pos < end_pos and (m_pos - start_pos) <= max(24, (end_pos - start_pos) // 2):
+                val = m_val
+            elif m_pos >= end_pos:
                 break
         return val
 
     enriched: list[StructuredChunk] = []
     for c in base_chunks:
-        sec = _latest(heading_markers, c.start_position)
-        pg = _latest(page_markers, c.start_position)
+        sec = _resolve_marker(heading_markers, c.start_position, c.end_position)
+        pg = _resolve_marker(page_markers, c.start_position, c.end_position)
         enriched.append(
             StructuredChunk(
                 source_file=c.source_file,

@@ -13,6 +13,7 @@ import uuid
 import zipfile
 
 from fastapi.testclient import TestClient
+from openpyxl import Workbook
 from pypdf import PdfWriter
 import pytest
 from sqlalchemy import create_engine, select
@@ -40,6 +41,7 @@ from app.ingestion import (
     HtmlDocumentLoader,
     IngestionPipeline,
     MarkdownDocumentLoader,
+    XlsxDocumentLoader,
     check_extracted_text_limit,
     check_zip_archive_safety,
     chunk_structured_document,
@@ -162,9 +164,49 @@ class TestMultiFormatLoaders:
 
     def test_factory_with_office_formats_registers_all_supported(self) -> None:
         factory = DocumentLoaderFactory.with_office_formats()
-        for ext in (".txt", ".md", ".html", ".htm", ".csv", ".pdf", ".docx"):
+        for ext in (".txt", ".md", ".html", ".htm", ".csv", ".pdf", ".docx", ".xlsx"):
             loader = factory.get_loader(Path(f"sample{ext}"))
             assert ext in loader.supported_extensions
+
+    def test_xlsx_loader_and_upload_endpoint(self, tmp_path: Path) -> None:
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "LeavePolicy"
+        ws.append(["Role", "AnnualDays"])
+        ws.append(["Employee", 12])
+        xlsx_path = tmp_path / "policy.xlsx"
+        wb.save(xlsx_path)
+
+        doc = XlsxDocumentLoader().load(xlsx_path)
+        assert doc.file_extension == ".xlsx"
+        assert "## Sheet: LeavePolicy" in doc.content
+        assert "Role | AnnualDays" in doc.content
+        assert "Employee | 12" in doc.content
+
+        client = TestClient(app)
+        resp = client.post(
+            "/api/v1/ingestion/upload",
+            files={"file": ("policy.xlsx", xlsx_path.read_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            data={"enable_office_formats": "true", "chunk_strategy": "structure_aware", "chunk_size": "200", "chunk_overlap": "20"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["total_chunks"] >= 1
+
+    def test_recursive_and_structure_aware_preserve_boundaries(self) -> None:
+        text = (
+            "# Mục 1\n"
+            "Đoạn văn thứ nhất rất ngắn gọn.\n\n"
+            "## Mục 2\n"
+            "Hàng 1 | Giá trị A\n"
+            "Hàng 2 | Giá trị B\n"
+            "Hàng 3 | Giá trị C"
+        )
+        chunks = chunk_structured_document(text, "tbl.md", chunk_size=55, chunk_overlap=0, strategy="structure_aware")
+        assert len(chunks) >= 2
+        for c in chunks:
+            assert text[c.start_position : c.end_position] == c.content
+        # Heading ## Mục 2 should stay cleanly attached to its section instead of splitting mid-line
+        assert any(c.section == "Mục 2" for c in chunks)
 
     def test_upload_endpoint_accepts_md_when_office_formats_enabled(self) -> None:
         client = TestClient(app)
@@ -236,12 +278,13 @@ class TestAtomicVersionedPersistence:
         Base.metadata.create_all(engine)
         SessionLocal = sessionmaker(bind=engine, future=True)
 
-        raw_text = "Chính sách ABC Corp về bảo mật và kiểm soát truy cập tài liệu nội bộ."
+        raw_text = "[[PAGE:1]]\n# Bảo mật\nChính sách ABC Corp về bảo mật và kiểm soát truy cập tài liệu nội bộ."
         result = IngestionPipeline().process_raw_text(
             raw_text=raw_text,
             source_file="security.txt",
             chunk_size=200,
             chunk_overlap=20,
+            chunk_strategy="structure_aware",
         )
         fake_vec = [0.01] * 768
 
@@ -276,6 +319,10 @@ class TestAtomicVersionedPersistence:
             for chunk in chunks:
                 assert chunk.version_id == version.id
                 assert chunk.metadata_json["document_version_id"] == str(version.id)
+                assert chunk.metadata_json["tenant_id"] == str(tenant.id)
+                assert chunk.metadata_json["section"] == "Bảo mật"
+                assert chunk.metadata_json["page_number"] == 1
+                assert chunk.metadata_json["chunk_strategy"] == "structure_aware"
                 assert chunk.metadata_json["source_location"].startswith("security.txt:")
 
             embs = session.execute(select(ChunkEmbedding)).scalars().all()

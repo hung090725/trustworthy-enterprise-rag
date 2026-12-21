@@ -197,7 +197,11 @@ async def upload_and_ingest_document(
     chunk_overlap: int | None = Form(default=None, description="Optional chunk overlap (>= 0)"),
     enable_office_formats: bool = Form(
         default=False,
-        description="Allow .pdf, .docx, .md, .html, .htm, and .csv uploads",
+        description="Allow .pdf, .docx, .xlsx, .md, .html, .htm, and .csv uploads",
+    ),
+    chunk_strategy: str = Form(
+        default="fixed",
+        description="Chunking strategy: fixed | recursive | structure_aware",
     ),
     persist_to_db: bool = Form(default=False, description="Persist chunks + 768d embeddings to PostgreSQL"),
     tenant_slug: str = Form(default="abc-corp", description="Target tenant slug when persist_to_db=true"),
@@ -219,7 +223,7 @@ async def upload_and_ingest_document(
     filename = sanitize_filename(file.filename)
 
     allowed_exts = (
-        tuple(dict.fromkeys((*settings.allowed_extensions, ".md", ".html", ".htm", ".csv", ".pdf", ".docx")))
+        tuple(dict.fromkeys((*settings.allowed_extensions, ".md", ".html", ".htm", ".csv", ".pdf", ".docx", ".xlsx")))
         if enable_office_formats
         else settings.allowed_extensions
     )
@@ -241,6 +245,7 @@ async def upload_and_ingest_document(
         source_file=filename,
         chunk_size=resolved_size,
         chunk_overlap=resolved_overlap,
+        chunk_strategy=chunk_strategy,
     )
 
     persisted = False
@@ -267,6 +272,7 @@ async def upload_and_ingest_document(
             ".csv": "text/csv",
             ".pdf": "application/pdf",
             ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         }
         SessionLocal = get_session_factory()
         with SessionLocal() as session:

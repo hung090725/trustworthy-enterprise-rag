@@ -18,6 +18,7 @@ from app.ingestion.loader import (
     MarkdownDocumentLoader,
     PdfDocumentLoader,
     TextDocumentLoader,
+    XlsxDocumentLoader,
     extract_text_from_bytes,
     load_document,
 )
@@ -43,6 +44,7 @@ __all__ = [
     "StructuredChunk",
     "TextChunk",
     "TextDocumentLoader",
+    "XlsxDocumentLoader",
     "check_extracted_text_limit",
     "check_zip_archive_safety",
     "chunk_structured_document",

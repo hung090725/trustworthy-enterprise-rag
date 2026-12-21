@@ -13,4 +13,5 @@ PyJWT==2.15.1
 google-genai>=2.34.0
 pypdf==7.4.2
 python-docx==1.2.0
+openpyxl==3.1.5
 

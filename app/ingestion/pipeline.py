@@ -5,7 +5,13 @@ from pathlib import Path
 
 from app.core.config import settings
 from app.core.exceptions import EmptyDocumentError
-from app.ingestion.chunker import TextChunk, chunk_text, validate_chunk_config
+from app.ingestion.chunker import (
+    StructuredChunk,
+    TextChunk,
+    chunk_structured_document,
+    chunk_text,
+    validate_chunk_config,
+)
 from app.ingestion.cleaner import clean_text
 from app.ingestion.loader import DocumentLoaderFactory, load_document
 
@@ -20,7 +26,7 @@ class IngestionResult:
     total_chunks: int
     chunk_size: int
     chunk_overlap: int
-    chunks: list[TextChunk]
+    chunks: list[TextChunk] | list[StructuredChunk]
 
 
 class IngestionPipeline:
@@ -35,6 +41,7 @@ class IngestionPipeline:
         chunk_size: int | None = None,
         chunk_overlap: int | None = None,
         allowed_dir: Path | None = None,
+        chunk_strategy: str = "fixed",
     ) -> IngestionResult:
         """Load, clean, and chunk a document file from disk."""
         resolved_size = chunk_size if chunk_size is not None else settings.default_chunk_size
@@ -47,6 +54,7 @@ class IngestionPipeline:
             source_file=loaded.source_file,
             chunk_size=resolved_size,
             chunk_overlap=resolved_overlap,
+            chunk_strategy=chunk_strategy,
         )
 
     def process_raw_text(
@@ -55,6 +63,7 @@ class IngestionPipeline:
         source_file: str,
         chunk_size: int | None = None,
         chunk_overlap: int | None = None,
+        chunk_strategy: str = "fixed",
     ) -> IngestionResult:
         """Clean and chunk an already-loaded text string."""
         resolved_size = chunk_size if chunk_size is not None else settings.default_chunk_size
@@ -68,12 +77,21 @@ class IngestionPipeline:
         if not cleaned:
             raise EmptyDocumentError(f"Document '{source_file}' became empty after cleaning.")
 
-        chunks = chunk_text(
-            text=cleaned,
-            source_file=source_file,
-            chunk_size=resolved_size,
-            chunk_overlap=resolved_overlap,
-        )
+        if chunk_strategy == "fixed":
+            chunks: list[TextChunk] | list[StructuredChunk] = chunk_text(
+                text=cleaned,
+                source_file=source_file,
+                chunk_size=resolved_size,
+                chunk_overlap=resolved_overlap,
+            )
+        else:
+            chunks = chunk_structured_document(
+                text=cleaned,
+                source_file=source_file,
+                chunk_size=resolved_size,
+                chunk_overlap=resolved_overlap,
+                strategy=chunk_strategy,
+            )
 
         return IngestionResult(
             source_file=source_file,

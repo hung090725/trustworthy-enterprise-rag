@@ -8,6 +8,7 @@ import io
 from pathlib import Path
 
 from docx import Document as DocxFile
+from openpyxl import load_workbook
 from pypdf import PdfReader
 
 from app.core.config import settings
@@ -217,6 +218,25 @@ def extract_text_from_bytes(
         content = "\n".join(parts)
         if not content.strip():
             raise EmptyDocumentError(f"DOCX document '{filename}' contains no extractable text.")
+    elif ext == ".xlsx":
+        try:
+            wb = load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
+            sheet_parts: list[str] = []
+            for sheet_name in wb.sheetnames:
+                ws = wb[sheet_name]
+                rows_txt: list[str] = []
+                for row in ws.iter_rows(values_only=True):
+                    cells = [str(cell).strip() for cell in row if cell is not None and str(cell).strip()]
+                    if cells:
+                        rows_txt.append(" | ".join(cells))
+                if rows_txt:
+                    sheet_parts.append(f"## Sheet: {sheet_name}\n" + "\n".join(rows_txt))
+            wb.close()
+        except Exception as exc:
+            raise DocumentReadError(f"Failed to parse XLSX spreadsheet '{filename}'.") from exc
+        content = "\n\n".join(sheet_parts)
+        if not content.strip():
+            raise EmptyDocumentError(f"XLSX spreadsheet '{filename}' contains no extractable cells.")
     else:
         raise UnsupportedFormatError(f"Unsupported file format '{ext or 'none'}'.")
 
@@ -286,6 +306,12 @@ class DocxDocumentLoader(_BaseFileLoader):
     supported_extensions = (".docx",)
 
 
+class XlsxDocumentLoader(_BaseFileLoader):
+    """Loader for Excel (.xlsx) workbooks with zip-bomb guard and sheet/table preservation."""
+
+    supported_extensions = (".xlsx",)
+
+
 class DocumentLoaderFactory:
     """Registry mapping file extensions to concrete document loader instances."""
 
@@ -296,7 +322,7 @@ class DocumentLoaderFactory:
 
     @classmethod
     def with_office_formats(cls, max_file_size_bytes: int | None = None) -> "DocumentLoaderFactory":
-        """Create a factory supporting .txt, .md, .html, .htm, .csv, .pdf, and .docx."""
+        """Create a factory supporting .txt, .md, .html, .htm, .csv, .pdf, .docx, and .xlsx."""
         return cls(
             loaders=[
                 TextDocumentLoader(max_file_size_bytes=max_file_size_bytes),
@@ -305,6 +331,7 @@ class DocumentLoaderFactory:
                 CsvDocumentLoader(max_file_size_bytes=max_file_size_bytes),
                 PdfDocumentLoader(max_file_size_bytes=max_file_size_bytes),
                 DocxDocumentLoader(max_file_size_bytes=max_file_size_bytes),
+                XlsxDocumentLoader(max_file_size_bytes=max_file_size_bytes),
             ]
         )
 

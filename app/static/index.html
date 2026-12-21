@@ -127,11 +127,16 @@
     <section id="tab-docs" class="panel">
       <div class="grid2">
         <div class="card">
-          <h2>Upload Document (.txt, .md, .html, .csv, .pdf, .docx)</h2>
-          <input id="fileInput" type="file" accept=".txt,.md,.html,.htm,.csv,.pdf,.docx" />
+          <h2>Upload Document (.txt, .md, .html, .csv, .pdf, .docx, .xlsx)</h2>
+          <input id="fileInput" type="file" accept=".txt,.md,.html,.htm,.csv,.pdf,.docx,.xlsx" />
           <div class="row">
             <label class="muted">chunk_size: <input id="chunkSize" type="number" value="400" style="width:78px" /></label>
             <label class="muted">overlap: <input id="chunkOverlap" type="number" value="80" style="width:68px" /></label>
+            <select id="chunkStrategy">
+              <option value="structure_aware">structure_aware</option>
+              <option value="recursive">recursive</option>
+              <option value="fixed">fixed</option>
+            </select>
           </div>
           <div class="row">
             <select id="docClass">
@@ -351,6 +356,7 @@
         form.append("file", fileInput.files[0]);
         form.append("chunk_size", document.getElementById("chunkSize").value);
         form.append("chunk_overlap", document.getElementById("chunkOverlap").value);
+        form.append("chunk_strategy", document.getElementById("chunkStrategy").value);
         form.append("enable_office_formats", "true");
         form.append("persist_to_db", document.getElementById("persistDbToggle").checked ? "true" : "false");
         form.append("tenant_slug", p.tenant_slug === "other-corp" ? "abc-corp" : p.tenant_slug);

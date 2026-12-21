@@ -155,9 +155,13 @@ class DocumentRepository:
                 content_sha256=c_hash,
                 embedding=vec if valid_vec else None,
                 metadata_json={
+                    "tenant_id": str(tid),
                     "source_file": chunk.source_file,
                     "source_location": f"{chunk.source_file}:{chunk.start_position}-{chunk.end_position}",
                     "document_version_id": str(version.id),
+                    "section": getattr(chunk, "section", None),
+                    "page_number": getattr(chunk, "page_number", None),
+                    "chunk_strategy": getattr(chunk, "strategy", "fixed"),
                     "classification": classification,
                     "department": department,
                     "embedding_model": active_model if vec is not None else None,

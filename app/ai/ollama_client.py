@@ -59,7 +59,7 @@ class OllamaClient:
             if self._external_client is not None:
                 response = self._external_client.post(url, json=payload, timeout=self.timeout_seconds)
             else:
-                with httpx.Client(timeout=self.timeout_seconds) as client:
+                with httpx.Client(timeout=self.timeout_seconds, trust_env=False) as client:
                     response = client.post(url, json=payload)
             response.raise_for_status()
             data = response.json()

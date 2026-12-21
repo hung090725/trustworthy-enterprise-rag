@@ -179,3 +179,25 @@ def test_background_upload_and_pdf_ocr_and_semantic_reranker() -> None:
     ]
     reranked = SemanticCrossReranker(embedder=_Emb()).rerank("chính xác", hits, top_k=2)
     assert reranked[0].candidate.evidence_id == "e2"
+
+
+def test_rasterized_pil_scanned_pdf_triggers_ocr_path() -> None:
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGB", (400, 120), "white")
+    ImageDraw.Draw(img).text((20, 40), "SCAN TEST 2026", fill="black")
+    buf = io.BytesIO()
+    img.save(buf, format="PDF")
+    pdf_bytes = buf.getvalue()
+
+    with pytest.raises(EmptyDocumentError):
+        extract_text_from_bytes(pdf_bytes, ".pdf", "pil_scan.pdf", enable_ocr=False)
+
+    extracted = extract_text_from_bytes(
+        pdf_bytes,
+        ".pdf",
+        "pil_scan.pdf",
+        enable_ocr=True,
+        ocr_fn=lambda _b, _f: "SCAN TEST 2026",
+    )
+    assert extracted == "SCAN TEST 2026"

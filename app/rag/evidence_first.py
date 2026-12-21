@@ -6,6 +6,8 @@ import json
 import re
 import unicodedata
 
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
 from app.ai.embedding_service import estimate_token_count
 from app.ai.ollama_client import LLMProvider
 from app.core.pii import mask_pii
@@ -250,8 +252,22 @@ def build_evidence_first_prompt(
     )
 
 
+class _StrictClaimItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=False)
+
+    statement: str = Field(..., min_length=1)
+    evidence_id: str = Field(...)
+    quote: str = Field(...)
+
+
+class _StrictClaimsEnvelope(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=False)
+
+    claims: list[_StrictClaimItem] = Field(...)
+
+
 def parse_claim_drafts(raw_llm_output: str) -> list[ClaimDraft]:
-    """Parse structured JSON claims emitted by the LLM safely."""
+    """Strictly validate and parse structured JSON claims emitted by the LLM."""
     text = raw_llm_output.strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*", "", text)
@@ -261,17 +277,16 @@ def parse_claim_drafts(raw_llm_output: str) -> list[ClaimDraft]:
     if not isinstance(data, dict):
         raise ValueError("LLM output must be a JSON object.")
 
-    raw_claims = data.get("claims", [])
-    if not isinstance(raw_claims, list):
-        raise ValueError("'claims' must be a list.")
+    try:
+        envelope = _StrictClaimsEnvelope.model_validate(data)
+    except ValidationError as exc:
+        raise ValueError(f"LLM structured output failed schema validation: {exc.errors()[0]['msg']}") from exc
 
     drafts: list[ClaimDraft] = []
-    for item in raw_claims:
-        if not isinstance(item, dict):
-            continue
-        statement = redact_sensitive_output(str(item.get("statement", "")).strip())
-        evidence_id = str(item.get("evidence_id", "")).strip()
-        quote = str(item.get("quote", "")).strip()
+    for item in envelope.claims:
+        statement = redact_sensitive_output(item.statement.strip())
+        evidence_id = item.evidence_id.strip()
+        quote = item.quote.strip()
         if statement:
             drafts.append(ClaimDraft(statement=statement, evidence_id=evidence_id, quote=quote))
     return drafts

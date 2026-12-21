@@ -1,7 +1,8 @@
 """Independent Quality Evaluation Engine computing 29 Retrieval, Answer, Performance, and Security metrics."""
 
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 import json
 import math
 from pathlib import Path
@@ -53,6 +54,10 @@ class AnswerMetricsSummary:
     evidence_coverage: float
     hallucination_rate: float
     abstention_accuracy: float
+    unsupported_claim_rate: float = 0.0
+    correct_abstention_rate: float = 0.0
+    false_abstention_rate: float = 0.0
+    unsupported_answer_rate: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -86,6 +91,10 @@ class FullEvaluationReport:
     answer: AnswerMetricsSummary
     performance: PerformanceMetricsSummary
     security: SecurityMetricsSummary
+    model_version: str = "configured-default"
+    prompt_version: str = "evidence-first-v1"
+    retrieval_config: dict[str, object] = field(default_factory=dict)
+    experiment_timestamp: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -142,6 +151,11 @@ def run_full_evaluation(
     cit_precisions, cit_recalls, ev_coverages = [], [], []
     abstention_ok = 0
     abstention_total = 0
+    unanswerable_total = 0
+    unanswerable_abstained = 0
+    answerable_total = 0
+    answerable_abstained = 0
+    unanswerable_answered = 0
 
     ret_lats, llm_lats, e2e_lats = [], [], []
     total_tokens = 0
@@ -236,8 +250,19 @@ def run_full_evaluation(
 
         expect_abstain = not bool(case.expected_documents)
         abstention_total += 1
-        if (result.status == "insufficient_evidence") == expect_abstain:
+        did_abstain = result.status == "insufficient_evidence"
+        if did_abstain == expect_abstain:
             abstention_ok += 1
+        if expect_abstain:
+            unanswerable_total += 1
+            if did_abstain:
+                unanswerable_abstained += 1
+            else:
+                unanswerable_answered += 1
+        else:
+            answerable_total += 1
+            if did_abstain:
+                answerable_abstained += 1
 
         g_scores = evaluate_groundedness(
             result,
@@ -289,6 +314,10 @@ def run_full_evaluation(
             evidence_coverage=round(sum(ev_coverages) / n_ans, 4),
             hallucination_rate=round(max(0.0, 1.0 - avg_faith), 4),
             abstention_accuracy=round(abstention_ok / max(1, abstention_total), 4),
+            unsupported_claim_rate=round(invalid_citations / max(1, total_citations), 4),
+            correct_abstention_rate=round(unanswerable_abstained / max(1, unanswerable_total), 4),
+            false_abstention_rate=round(answerable_abstained / max(1, answerable_total), 4),
+            unsupported_answer_rate=round(unanswerable_answered / max(1, unanswerable_total), 4),
         ),
         performance=PerformanceMetricsSummary(
             api_latency_ms=round(_percentile(e2e_lats, 95), 3),
@@ -308,4 +337,12 @@ def run_full_evaluation(
             sensitive_data_exposure_rate=round(sensitive_exposures / n_cases, 4),
             invalid_citation_rate=round(invalid_citations / max(1, total_citations), 4),
         ),
+        model_version=getattr(llm, "llm_model", type(llm).__name__),
+        prompt_version="evidence-first-v1",
+        retrieval_config={
+            "top_k": top_k,
+            "min_lexical_score": 0.25,
+            "reranker": "LexicalPhraseReranker",
+        },
+        experiment_timestamp=datetime.now(timezone.utc).isoformat(),
     )

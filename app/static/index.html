@@ -33,6 +33,9 @@
     }
     nav.tabs button.active { background: var(--navy); color: #fff; }
     nav.tabs button:hover:not(.active) { background: #f1f5f9; }
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+      outline: 2px solid var(--teal); outline-offset: 2px;
+    }
     main { max-width: 1140px; margin: 18px auto; padding: 0 16px; display: grid; gap: 16px; }
     .panel { display: none; gap: 16px; }
     .panel.active { display: grid; }
@@ -85,13 +88,13 @@
     </div>
   </header>
 
-  <nav class="tabs" id="mainNav">
-    <button class="active" onclick="switchTab('chat', this)">AI Chat &amp; Search</button>
-    <button onclick="switchTab('docs', this)">Tài liệu &amp; Upload</button>
-    <button onclick="switchTab('dashboard', this)">Dashboard &amp; Jobs</button>
-    <button onclick="switchTab('eval', this)">Evaluation</button>
-    <button id="navAdminBtn" onclick="switchTab('admin', this)">Quản trị &amp; Audit</button>
-    <button onclick="switchTab('login', this)">Đăng nhập</button>
+  <nav class="tabs" id="mainNav" role="tablist" aria-label="Điều hướng nền tảng">
+    <button class="active" role="tab" aria-selected="true" onclick="switchTab('chat', this)">AI Chat &amp; Search</button>
+    <button role="tab" aria-selected="false" onclick="switchTab('docs', this)">Tài liệu &amp; Upload</button>
+    <button role="tab" aria-selected="false" onclick="switchTab('dashboard', this)">Dashboard &amp; Jobs</button>
+    <button role="tab" aria-selected="false" onclick="switchTab('eval', this)">Evaluation</button>
+    <button id="navAdminBtn" role="tab" aria-selected="false" onclick="switchTab('admin', this)">Quản trị &amp; Audit</button>
+    <button role="tab" aria-selected="false" onclick="switchTab('login', this)">Đăng nhập</button>
   </nav>
 
   <main>
@@ -251,11 +254,25 @@
     let DOC_PAGE = 1;
     const CHAT_HISTORY = [];
 
+    function escapeHtml(val) {
+      return String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function renderErrorWithRetry(msg, retryFnName) {
+      const retryBtn = retryFnName ? ` <button class="secondary" onclick="${retryFnName}()">Thử lại</button>` : "";
+      return `<div style="margin-top:8px"><span class="status-pill pill-error">Lỗi</span> ${escapeHtml(msg)}${retryBtn}</div>`;
+    }
+
     function switchTab(tabId, btn) {
       document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
-      document.querySelectorAll("#mainNav button").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll("#mainNav button").forEach(b => { b.classList.remove("active"); b.setAttribute("aria-selected", "false"); });
       document.getElementById("tab-" + tabId).classList.add("active");
-      if (btn) btn.classList.add("active");
+      if (btn) { btn.classList.add("active"); btn.setAttribute("aria-selected", "true"); }
       if (tabId === "docs") { loadDocuments(DOC_PAGE); loadJobs(); }
       if (tabId === "dashboard") loadMetrics();
       if (tabId === "eval") loadEvalHistory();
@@ -328,25 +345,37 @@
         const pillCls = data.status === "verified" ? "pill-verified" : "pill-insufficient";
         const claimsHtml = (data.verified_claims || []).map(c =>
           `<div class="citation">
-            <div><strong>Citation Viewer:</strong> <code>${c.source_location || (c.source_file + '#chunk-' + c.chunk_index)}</code> | Loại: <code>${c.evidence_type || 'direct_evidence'}</code></div>
-            <div><strong>Trích nguyên văn:</strong> "${c.quote}"</div>
+            <div><strong>Citation Viewer:</strong> <code>${escapeHtml(c.source_location || (c.source_file + '#chunk-' + c.chunk_index))}</code> | Loại: <code>${escapeHtml(c.evidence_type || 'direct_evidence')}</code></div>
+            <div><strong>Trích nguyên văn:</strong> "${escapeHtml(c.quote)}"</div>
           </div>`
         ).join("");
-        const warn = data.has_contradiction ? `<div class="status-pill pill-error" style="margin-top:8px">Cảnh báo mâu thuẫn: ${data.contradiction_note}</div>` : "";
+        const warn = data.has_contradiction ? `<div class="status-pill pill-error" style="margin-top:8px">Cảnh báo mâu thuẫn: ${escapeHtml(data.contradiction_note)}</div>` : "";
         box.innerHTML = `
           <div style="margin-top:10px">
-            <span class="status-pill ${pillCls}">${data.status}</span>
-            <span class="muted">Nguồn: <code>${data.data_source}</code> | Quyền: <code>${data.active_tenant}/${data.active_role}</code> | Kiểm chứng: ${Math.round((data.verification_ratio || 0) * 100)}%</span>
+            <span class="status-pill ${pillCls}">${escapeHtml(data.status)}</span>
+            <span class="muted">Nguồn: <code>${escapeHtml(data.data_source)}</code> | Quyền: <code>${escapeHtml(data.active_tenant)}/${escapeHtml(data.active_role)}</code> | Kiểm chứng: ${Math.round((data.verification_ratio || 0) * 100)}%</span>
           </div>
           ${warn}
-          <div class="answer-box">${data.answer}</div>
+          <div class="answer-box">${escapeHtml(data.answer)}</div>
+          <div class="row" id="feedbackRow">
+            <span class="muted">Đánh giá câu trả lời:</span>
+            <button class="secondary" onclick="recordFeedback('helpful')">Hữu ích</button>
+            <button class="secondary" onclick="recordFeedback('inaccurate')">Chưa chính xác</button>
+          </div>
           ${claimsHtml}
         `;
         CHAT_HISTORY.unshift({ q, status: data.status, answer: data.answer });
         document.getElementById("chatHistoryBox").innerHTML =
           "<strong>Lịch sử hội thoại phiên (" + CHAT_HISTORY.length + "):</strong>" +
-          CHAT_HISTORY.slice(0, 5).map(h => `<div class="citation"><strong>Q:</strong> ${h.q} <span class="status-pill">${h.status}</span></div>`).join("");
+          CHAT_HISTORY.slice(0, 5).map(h => `<div class="citation"><strong>Q:</strong> ${escapeHtml(h.q)} <span class="status-pill">${escapeHtml(h.status)}</span></div>`).join("");
+      } catch (err) {
+        box.innerHTML = renderErrorWithRetry("Lỗi kết nối mạng hoặc máy chủ không phản hồi.", "askQuestion");
       } finally { btn.disabled = false; }
+    }
+
+    function recordFeedback(rating) {
+      const row = document.getElementById("feedbackRow");
+      if (row) row.innerHTML = `<span class="status-pill pill-verified">Đã ghi nhận phản hồi phiên: ${escapeHtml(rating)}</span>`;
     }
 
     async function uploadDoc() {
@@ -370,9 +399,11 @@
         form.append("department", document.getElementById("docDept").value);
         const res = await fetch("/api/v1/ingestion/upload", { method: "POST", headers: authHeaders(), body: form });
         const data = await res.json();
-        if (!res.ok) { out.innerHTML = `<span class="status-pill pill-error">${data.error_code}</span> ${data.message}`; return; }
-        out.innerHTML = `<strong>${data.source_file}</strong>: ${data.total_chunks} chunks (${data.cleaned_char_count} ký tự)`;
+        if (!res.ok) { out.innerHTML = `<span class="status-pill pill-error">${escapeHtml(data.error_code || res.status)}</span> ${escapeHtml(data.message)}`; return; }
+        out.innerHTML = `<strong>${escapeHtml(data.source_file)}</strong>: ${data.total_chunks} chunks (${data.cleaned_char_count} ký tự)`;
         loadDocuments(1); loadJobs();
+      } catch (err) {
+        out.innerHTML = renderErrorWithRetry("Upload thất bại do lỗi mạng.", "uploadDoc");
       } finally { btn.disabled = false; }
     }
 
@@ -426,21 +457,27 @@
     async function runEvalSummary() {
       const box = document.getElementById("evalResultBox");
       box.textContent = "Đang chạy bộ kiểm chuẩn...";
-      const res = await fetch("/api/v1/rag/eval/summary");
-      const d = await res.json();
-      box.innerHTML = `<div class="grid4">
-        <div class="kpi"><div class="val">${d.mean_recall_at_k}</div><div class="lbl">Recall@${d.top_k}</div></div>
-        <div class="kpi"><div class="val">${d.mean_mrr}</div><div class="lbl">MRR</div></div>
-        <div class="kpi"><div class="val">${d.mean_ndcg_at_k}</div><div class="lbl">NDCG@${d.top_k}</div></div>
-        <div class="kpi"><div class="val">${d.abstention_accuracy}</div><div class="lbl">Abstention Acc (${d.passed_gate ? 'PASS' : 'FAIL'})</div></div>
-      </div>`;
+      try {
+        const res = await fetch("/api/v1/rag/eval/summary", { headers: authHeaders() });
+        const d = await res.json();
+        if (!res.ok) { box.innerHTML = renderErrorWithRetry(d.message || "Không có quyền hoặc lỗi eval.", "runEvalSummary"); return; }
+        box.innerHTML = `<div class="grid4">
+          <div class="kpi"><div class="val">${d.mean_recall_at_k}</div><div class="lbl">Recall@${d.top_k}</div></div>
+          <div class="kpi"><div class="val">${d.mean_mrr}</div><div class="lbl">MRR</div></div>
+          <div class="kpi"><div class="val">${d.mean_ndcg_at_k}</div><div class="lbl">NDCG@${d.top_k}</div></div>
+          <div class="kpi"><div class="val">${d.abstention_accuracy}</div><div class="lbl">Abstention Acc (${d.passed_gate ? 'PASS' : 'FAIL'})</div></div>
+        </div>`;
+      } catch { box.innerHTML = renderErrorWithRetry("Lỗi kết nối khi chạy đánh giá.", "runEvalSummary"); }
     }
 
     async function loadEvalHistory() {
-      const res = await fetch("/api/v1/rag/eval/history");
-      const d = await res.json();
-      if (!d.total_runs) return;
-      document.getElementById("evalResultBox").textContent = `Đã lưu ${d.total_runs} phiên bản đánh giá.`;
+      try {
+        const res = await fetch("/api/v1/rag/eval/history", { headers: authHeaders() });
+        if (!res.ok) return;
+        const d = await res.json();
+        if (!d.total_runs) return;
+        document.getElementById("evalResultBox").textContent = `Đã lưu ${d.total_runs} phiên bản đánh giá.`;
+      } catch {}
     }
 
     async function loadAdminPanels() {
@@ -482,6 +519,10 @@
       document.getElementById("authBadge").className = "badge";
       document.getElementById("loginMsg").textContent = "Đã thu hồi phiên đăng nhập.";
     }
+
+    document.getElementById("questionInput").addEventListener("keydown", function (e) {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); askQuestion(); }
+    });
 
     loadInit();
   </script>

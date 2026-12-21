@@ -63,6 +63,7 @@ class EvidenceCandidate:
     department: str | None = None
     embedding: tuple[float, ...] | None = None
     grants: tuple[tuple[str, str, str], ...] = ()
+    document_version_id: str | None = None
 
 
 @dataclass(frozen=True)

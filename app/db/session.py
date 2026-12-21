@@ -47,7 +47,7 @@ def get_session_factory() -> sessionmaker[Session]:
 
 
 def get_db() -> Generator[Session, None, None]:
-    """FastAPI dependency yielding a database session and closing it safely."""
+    """FastAPI dependency yielding a database session and resetting tenant context on close."""
     session = get_session_factory()()
     try:
         yield session
@@ -55,6 +55,7 @@ def get_db() -> Generator[Session, None, None]:
         session.rollback()
         raise
     finally:
+        reset_tenant_context(session)
         session.close()
 
 
@@ -64,6 +65,16 @@ def set_tenant_context(session: Session, tenant_id: str) -> None:
         text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"),
         {"tenant_id": tenant_id},
     )
+
+
+def reset_tenant_context(session: Session) -> None:
+    """Clear app.current_tenant_id before returning a pooled PostgreSQL connection."""
+    bind = session.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        try:
+            session.execute(text("SELECT set_config('app.current_tenant_id', '', true)"))
+        except Exception:
+            pass
 
 
 def check_database_health() -> dict[str, object]:

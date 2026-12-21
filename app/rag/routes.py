@@ -40,6 +40,9 @@ def _result_fields(result: EvidenceFirstResult) -> dict[str, object]:
         "verification_ratio": result.verification_ratio,
         "verified_claims": [VerifiedCitationSchema(**vars(item)) for item in result.verified_claims],
         "rejected_claims": [VerifiedCitationSchema(**vars(item)) for item in result.rejected_claims],
+        "has_contradiction": result.has_contradiction,
+        "contradiction_note": result.contradiction_note,
+        "source_count": result.source_count,
     }
 
 

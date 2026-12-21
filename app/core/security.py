@@ -1,12 +1,16 @@
-"""Authentication (JWT + scrypt), tenant isolation, and RBAC helpers."""
+"""Authentication (JWT access/refresh, token rotation & revocation, scrypt, lockout), tenant isolation, and RBAC."""
 
+from collections import deque
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import base64
 import hashlib
 import hmac
 import secrets
+import threading
+import time
+import uuid
 
 from fastapi import Depends, Header
 import jwt
@@ -15,7 +19,20 @@ from jwt import InvalidTokenError
 from app.core.config import settings
 from app.core.exceptions import AuthenticationError, AuthorizationError
 
-VALID_ROLES: frozenset[str] = frozenset({"admin", "editor", "viewer", "auditor"})
+VALID_ROLES: frozenset[str] = frozenset(
+    {
+        "super_admin",
+        "org_admin",
+        "admin",
+        "department_manager",
+        "employee",
+        "editor",
+        "viewer",
+        "auditor",
+    }
+)
+_TENANT_ADMIN_ROLES: frozenset[str] = frozenset({"super_admin", "org_admin", "admin"})
+
 _SCRYPT_N = 16384
 _SCRYPT_R = 8
 _SCRYPT_P = 1
@@ -31,6 +48,101 @@ class AuthenticatedUser:
     role: str
     department: str | None = None
     email: str | None = None
+    jti: str | None = field(default=None, compare=False)
+    exp: int | None = field(default=None, compare=False)
+
+
+class TokenRevocationStore:
+    """Thread-safe in-memory store tracking revoked JWT IDs (jti) until expiration."""
+
+    def __init__(self) -> None:
+        self._revoked: dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    def revoke(self, jti: str, exp_timestamp: int | None = None) -> None:
+        if not jti:
+            return
+        now = int(time.time())
+        ttl_exp = exp_timestamp if (exp_timestamp and exp_timestamp > now) else (now + 86400 * 7)
+        with self._lock:
+            self._prune_unlocked(now)
+            self._revoked[jti] = ttl_exp
+
+    def is_revoked(self, jti: str | None) -> bool:
+        if not jti:
+            return False
+        now = int(time.time())
+        with self._lock:
+            self._prune_unlocked(now)
+            return jti in self._revoked
+
+    def clear(self) -> None:
+        with self._lock:
+            self._revoked.clear()
+
+    def _prune_unlocked(self, now: int) -> None:
+        expired = [key for key, exp in self._revoked.items() if exp <= now]
+        for key in expired:
+            del self._revoked[key]
+
+
+token_revocation_store = TokenRevocationStore()
+
+
+class LoginProtectionGuard:
+    """Brute-force protection: sliding-window login rate limit + temporary account lockout."""
+
+    def __init__(
+        self,
+        *,
+        max_attempts: int = 5,
+        window_seconds: int = 300,
+        lockout_seconds: int = 300,
+        clock_fn: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.max_attempts = max_attempts
+        self.window_seconds = window_seconds
+        self.lockout_seconds = lockout_seconds
+        self._clock = clock_fn
+        self._failures: dict[str, deque[float]] = {}
+        self._locked_until: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def check_allowed(self, subject_key: str) -> None:
+        """Raise AuthenticationError if the subject is currently locked out."""
+        now = self._clock()
+        with self._lock:
+            locked_until = self._locked_until.get(subject_key)
+            if locked_until is not None:
+                if now < locked_until:
+                    raise AuthenticationError("Account temporarily locked due to repeated failed login attempts.")
+                del self._locked_until[subject_key]
+
+    def record_failure(self, subject_key: str) -> None:
+        """Record a failed login attempt and lock out if threshold is reached."""
+        now = self._clock()
+        with self._lock:
+            bucket = self._failures.setdefault(subject_key, deque())
+            while bucket and (now - bucket[0]) > self.window_seconds:
+                bucket.popleft()
+            bucket.append(now)
+            if len(bucket) >= self.max_attempts:
+                self._locked_until[subject_key] = now + self.lockout_seconds
+                bucket.clear()
+
+    def record_success(self, subject_key: str) -> None:
+        """Reset failure counters after a successful login."""
+        with self._lock:
+            self._failures.pop(subject_key, None)
+            self._locked_until.pop(subject_key, None)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._failures.clear()
+            self._locked_until.clear()
+
+
+login_protection_guard = LoginProtectionGuard()
 
 
 def hash_password(password: str) -> str:
@@ -82,6 +194,42 @@ def _require_jwt_secret(secret_key: str | None = None) -> str:
     return key
 
 
+def _create_jwt(
+    *,
+    user_id: str,
+    tenant_id: str,
+    role: str,
+    department: str | None,
+    email: str | None,
+    token_type: str,
+    expires_delta: timedelta,
+    secret_key: str | None = None,
+) -> str:
+    if not user_id.strip():
+        raise ValueError("user_id must not be empty.")
+    if not tenant_id.strip():
+        raise ValueError("tenant_id must not be empty.")
+    if role not in VALID_ROLES:
+        raise ValueError(f"Invalid role '{role}'. Must be one of: {sorted(VALID_ROLES)}")
+
+    key = _require_jwt_secret(secret_key)
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": user_id,
+        "tenant_id": tenant_id,
+        "role": role,
+        "department": department,
+        "email": email,
+        "token_type": token_type,
+        "jti": str(uuid.uuid4()),
+        "iss": settings.jwt_issuer,
+        "aud": settings.jwt_audience,
+        "iat": int(now.timestamp()),
+        "exp": int((now + expires_delta).timestamp()),
+    }
+    return jwt.encode(payload, key, algorithm=settings.jwt_algorithm)
+
+
 def create_access_token(
     *,
     user_id: str,
@@ -92,33 +240,49 @@ def create_access_token(
     expires_minutes: int | None = None,
     secret_key: str | None = None,
 ) -> str:
-    """Create a signed JWT access token bound to a single tenant and role."""
-    if not user_id.strip():
-        raise ValueError("user_id must not be empty.")
-    if not tenant_id.strip():
-        raise ValueError("tenant_id must not be empty.")
-    if role not in VALID_ROLES:
-        raise ValueError(f"Invalid role '{role}'. Must be one of: {sorted(VALID_ROLES)}")
-
-    key = _require_jwt_secret(secret_key)
-    now = datetime.now(timezone.utc)
+    """Create a short-lived signed JWT access token bound to a single tenant and role."""
     ttl = expires_minutes if expires_minutes is not None else settings.jwt_access_token_expire_minutes
-    payload = {
-        "sub": user_id,
-        "tenant_id": tenant_id,
-        "role": role,
-        "department": department,
-        "email": email,
-        "iss": settings.jwt_issuer,
-        "aud": settings.jwt_audience,
-        "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(minutes=ttl)).timestamp()),
-    }
-    return jwt.encode(payload, key, algorithm=settings.jwt_algorithm)
+    return _create_jwt(
+        user_id=user_id,
+        tenant_id=tenant_id,
+        role=role,
+        department=department,
+        email=email,
+        token_type="access",
+        expires_delta=timedelta(minutes=ttl),
+        secret_key=secret_key,
+    )
 
 
-def decode_access_token(token: str, *, secret_key: str | None = None) -> AuthenticatedUser:
-    """Decode and strictly verify a JWT access token."""
+def create_refresh_token(
+    *,
+    user_id: str,
+    tenant_id: str,
+    role: str,
+    department: str | None = None,
+    email: str | None = None,
+    expires_days: int = 7,
+    secret_key: str | None = None,
+) -> str:
+    """Create a signed JWT refresh token with unique jti for rotation & revocation."""
+    return _create_jwt(
+        user_id=user_id,
+        tenant_id=tenant_id,
+        role=role,
+        department=department,
+        email=email,
+        token_type="refresh",
+        expires_delta=timedelta(days=expires_days),
+        secret_key=secret_key,
+    )
+
+
+def _decode_jwt(
+    token: str,
+    *,
+    expected_type: str,
+    secret_key: str | None = None,
+) -> AuthenticatedUser:
     if not token or not token.strip():
         raise AuthenticationError("Missing authentication token.")
     try:
@@ -138,6 +302,14 @@ def decode_access_token(token: str, *, secret_key: str | None = None) -> Authent
     except InvalidTokenError as exc:
         raise AuthenticationError("Invalid or expired authentication token.") from exc
 
+    tok_type = str(payload.get("token_type", "access")).strip()
+    if tok_type != expected_type:
+        raise AuthenticationError("Invalid token type.")
+
+    jti = payload.get("jti")
+    if jti is not None and token_revocation_store.is_revoked(str(jti)):
+        raise AuthenticationError("Authentication token has been revoked.")
+
     user_id = str(payload.get("sub", "")).strip()
     tenant_id = str(payload.get("tenant_id", "")).strip()
     role = str(payload.get("role", "")).strip()
@@ -147,13 +319,61 @@ def decode_access_token(token: str, *, secret_key: str | None = None) -> Authent
 
     department = payload.get("department")
     email = payload.get("email")
+    exp = payload.get("exp")
     return AuthenticatedUser(
         user_id=user_id,
         tenant_id=tenant_id,
         role=role,
         department=str(department) if department is not None else None,
         email=str(email) if email is not None else None,
+        jti=str(jti) if jti is not None else None,
+        exp=int(exp) if exp is not None else None,
     )
+
+
+def decode_access_token(token: str, *, secret_key: str | None = None) -> AuthenticatedUser:
+    """Decode and strictly verify a JWT access token (including revocation check)."""
+    return _decode_jwt(token, expected_type="access", secret_key=secret_key)
+
+
+def decode_refresh_token(token: str, *, secret_key: str | None = None) -> AuthenticatedUser:
+    """Decode and strictly verify a JWT refresh token (including revocation check)."""
+    return _decode_jwt(token, expected_type="refresh", secret_key=secret_key)
+
+
+def rotate_refresh_token(
+    refresh_token: str,
+    *,
+    secret_key: str | None = None,
+) -> tuple[str, str, AuthenticatedUser]:
+    """Revoke old refresh token and mint a fresh (access_token, refresh_token) pair."""
+    user = decode_refresh_token(refresh_token, secret_key=secret_key)
+    if user.jti:
+        token_revocation_store.revoke(user.jti, user.exp)
+    new_access = create_access_token(
+        user_id=user.user_id,
+        tenant_id=user.tenant_id,
+        role=user.role,
+        department=user.department,
+        email=user.email,
+        secret_key=secret_key,
+    )
+    new_refresh = create_refresh_token(
+        user_id=user.user_id,
+        tenant_id=user.tenant_id,
+        role=user.role,
+        department=user.department,
+        email=user.email,
+        secret_key=secret_key,
+    )
+    return new_access, new_refresh, user
+
+
+def revoke_token(token: str, *, expected_type: str = "access", secret_key: str | None = None) -> None:
+    """Revoke an active access or refresh token by jti."""
+    user = _decode_jwt(token, expected_type=expected_type, secret_key=secret_key)
+    if user.jti:
+        token_revocation_store.revoke(user.jti, user.exp)
 
 
 def _extract_bearer_token(authorization: str | None) -> str | None:
@@ -212,24 +432,27 @@ def can_access_document(
     grants: Iterable[tuple[str, str, str]] = (),
     required_permission: str = "read",
 ) -> bool:
-    """Fail-closed RBAC + tenant-isolation check for a single document.
-
-    Each grant tuple is (subject_type, subject_value, permission).
-    """
-    # 1. Hard tenant boundary — even admin cannot cross tenants.
+    """Fail-closed RBAC + tenant-isolation check for a single document."""
+    # 1. Hard tenant boundary — even super_admin/admin cannot cross tenants.
     if user.tenant_id != document_tenant_id:
         return False
 
     # 2. Tenant admins have full access inside their own tenant.
-    if user.role == "admin":
+    if user.role in _TENANT_ADMIN_ROLES:
         return True
 
-    # 3. Public documents inside the same tenant are readable by all authenticated users.
-    if required_permission == "read" and document_classification == "public":
+    # 3. Department managers can read documents belonging to their own department (except restricted).
+    if (
+        user.role == "department_manager"
+        and required_permission == "read"
+        and user.department
+        and document_department == user.department
+        and document_classification != "restricted"
+    ):
         return True
 
-    # 4. Internal documents allow read for members of the same tenant.
-    if required_permission == "read" and document_classification == "internal":
+    # 4. Public & internal documents inside the same tenant are readable by authenticated users.
+    if required_permission == "read" and document_classification in {"public", "internal"}:
         return True
 
     # 5. Confidential/restricted documents or write/admin actions require explicit grant.

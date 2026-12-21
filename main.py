@@ -2,14 +2,17 @@
 
 from pathlib import Path
 import logging
+import os
 import re
 import time
 import uuid
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
+from app.api.auth_routes import router as auth_router
 from app.api.routes import router as ingestion_router
 from app.api.schemas import ErrorResponse, HealthResponse
 from app.core.config import settings
@@ -20,6 +23,7 @@ from app.rag.routes import router as rag_router
 
 logger = logging.getLogger(__name__)
 _SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_MAX_GLOBAL_REQUEST_BYTES = 10 * 1024 * 1024  # 10 MB hard ceiling
 
 
 def create_app() -> FastAPI:
@@ -33,8 +37,30 @@ def create_app() -> FastAPI:
         ),
     )
 
+    allowed_origins = [
+        o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()
+    ]
+    if allowed_origins:
+        application.add_middleware(
+            CORSMiddleware,
+            allow_origins=allowed_origins,
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+        )
+
     @application.middleware("http")
     async def add_security_and_correlation_headers(request: Request, call_next):
+        content_len = request.headers.get("content-length")
+        if content_len and content_len.isdigit() and int(content_len) > _MAX_GLOBAL_REQUEST_BYTES:
+            return JSONResponse(
+                status_code=413,
+                content=ErrorResponse(
+                    error_code="PAYLOAD_TOO_LARGE",
+                    message="Request payload exceeds global size limit.",
+                ).model_dump(),
+            )
+
         incoming_id = request.headers.get("X-Request-ID", "")
         request_id = incoming_id if _SAFE_REQUEST_ID_RE.match(incoming_id) else str(uuid.uuid4())
         request.state.request_id = request_id
@@ -48,6 +74,12 @@ def create_app() -> FastAPI:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
+        )
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
         return response
 
     @application.exception_handler(DocumentIngestionError)
@@ -110,6 +142,7 @@ def create_app() -> FastAPI:
         """Serve the built-in lightweight Web UI for interactive demo."""
         return FileResponse(Path(__file__).resolve().parent / "app" / "static" / "index.html")
 
+    application.include_router(auth_router)
     application.include_router(ingestion_router)
     application.include_router(rag_router)
     return application

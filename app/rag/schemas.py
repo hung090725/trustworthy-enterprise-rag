@@ -30,10 +30,14 @@ class VerifiedCitationSchema(BaseModel):
     quote: str
     verified: bool
     reason: str
+    document_id: str | None = None
+    document_version_id: str | None = None
     source_file: str | None = None
+    source_location: str | None = None
     chunk_index: int | None = None
     start_position: int | None = None
     end_position: int | None = None
+    evidence_type: str = "direct_evidence"
 
 
 class VerifyClaimsResponse(BaseModel):
@@ -43,6 +47,9 @@ class VerifyClaimsResponse(BaseModel):
     verification_ratio: float
     verified_claims: list[VerifiedCitationSchema]
     rejected_claims: list[VerifiedCitationSchema]
+    has_contradiction: bool = False
+    contradiction_note: str | None = None
+    source_count: int = 0
 
 
 class AskRequest(BaseModel):

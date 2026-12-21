@@ -283,6 +283,7 @@ class DocumentRepository:
                     classification=doc.classification,
                     department=doc.department,
                     embedding=emb,
+                    document_version_id=str(chunk.version_id) if chunk.version_id else None,
                 )
             )
         return candidates

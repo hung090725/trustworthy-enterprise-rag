@@ -110,20 +110,23 @@ def _resolve_safe_document_path(raw_file_path: str, allowed_dir: Path) -> Path:
 
 
 async def _read_upload_with_limit(file: UploadFile, max_bytes: int, filename: str) -> bytes:
-    """Stream UploadFile in fixed-size chunks and abort early when exceeding max_bytes."""
+    """Stream UploadFile in fixed-size chunks, abort early on overflow, and always close temp FD."""
     buffer = bytearray()
     total_read = 0
-    while True:
-        chunk = await file.read(_UPLOAD_READ_CHUNK_BYTES)
-        if not chunk:
-            break
-        total_read += len(chunk)
-        if total_read > max_bytes:
-            raise PayloadTooLargeError(
-                f"Uploaded file '{filename}' exceeds maximum allowed size ({max_bytes} bytes)."
-            )
-        buffer.extend(chunk)
-    return bytes(buffer)
+    try:
+        while True:
+            chunk = await file.read(_UPLOAD_READ_CHUNK_BYTES)
+            if not chunk:
+                break
+            total_read += len(chunk)
+            if total_read > max_bytes:
+                raise PayloadTooLargeError(
+                    f"Uploaded file '{filename}' exceeds maximum allowed size ({max_bytes} bytes)."
+                )
+            buffer.extend(chunk)
+        return bytes(buffer)
+    finally:
+        await file.close()
 
 
 @router.get(

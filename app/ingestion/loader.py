@@ -219,6 +219,7 @@ def extract_text_from_bytes(
         if not content.strip():
             raise EmptyDocumentError(f"DOCX document '{filename}' contains no extractable text.")
     elif ext == ".xlsx":
+        wb = None
         try:
             wb = load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
             sheet_parts: list[str] = []
@@ -231,9 +232,11 @@ def extract_text_from_bytes(
                         rows_txt.append(" | ".join(cells))
                 if rows_txt:
                     sheet_parts.append(f"## Sheet: {sheet_name}\n" + "\n".join(rows_txt))
-            wb.close()
         except Exception as exc:
             raise DocumentReadError(f"Failed to parse XLSX spreadsheet '{filename}'.") from exc
+        finally:
+            if wb is not None:
+                wb.close()
         content = "\n\n".join(sheet_parts)
         if not content.strip():
             raise EmptyDocumentError(f"XLSX spreadsheet '{filename}' contains no extractable cells.")

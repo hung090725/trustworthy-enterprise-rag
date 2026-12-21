@@ -1,0 +1,349 @@
+"""Permission-aware Backend APIs for Document Management, Jobs, Users, Roles, Orgs, Audit Logs & Settings."""
+
+import uuid
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import select
+
+from app.core.config import settings
+from app.core.exceptions import AuthorizationError, DocumentNotFoundError
+from app.core.security import AuthenticatedUser, can_access_document
+from app.db.models import AuditLog, Document, DocumentChunk, IngestionJob, Tenant, User
+from app.db.session import get_session_factory
+from app.evaluation.metrics import build_mock_corpus_candidates
+from app.rag.service import DEMO_TENANT_ID, resolve_request_user
+
+router = APIRouter(prefix="/api/v1/admin", tags=["Enterprise Portal"])
+
+_ROLE_MATRIX: tuple[dict[str, object], ...] = (
+    {"role": "super_admin", "scope": "tenant", "permissions": ["* (all within tenant)"]},
+    {"role": "org_admin", "scope": "tenant", "permissions": ["documents:*", "users:read", "audit:read", "eval:run"]},
+    {"role": "department_manager", "scope": "department", "permissions": ["documents:read_dept", "rag:ask", "upload"]},
+    {"role": "employee", "scope": "tenant_internal", "permissions": ["documents:read_public_internal", "rag:ask", "upload"]},
+    {"role": "viewer", "scope": "tenant_internal", "permissions": ["documents:read_public_internal", "rag:ask"]},
+    {"role": "auditor", "scope": "compliance", "permissions": ["audit:read", "eval:read", "metrics:read"]},
+)
+
+_ADMIN_ONLY_ROLES = frozenset({"super_admin", "org_admin", "admin"})
+_AUDIT_ROLES = frozenset({"super_admin", "org_admin", "admin", "auditor"})
+
+
+def _require_admin_if_auth_enabled(user: AuthenticatedUser, allowed_roles: frozenset[str]) -> None:
+    if settings.auth_enabled and user.role not in allowed_roles:
+        raise AuthorizationError("You do not have permission to access this management resource.")
+
+
+def _resolve_db_tenant(session, user: AuthenticatedUser) -> Tenant | None:
+    try:
+        tid = uuid.UUID(user.tenant_id)
+        t = session.execute(select(Tenant).where(Tenant.id == tid)).scalar_one_or_none()
+        if t is not None:
+            return t
+    except ValueError:
+        pass
+    slug = "abc-corp" if user.tenant_id in {DEMO_TENANT_ID, ""} else user.tenant_id
+    return session.execute(select(Tenant).where(Tenant.slug == slug)).scalar_one_or_none()
+
+
+@router.get("/documents", summary="List authorized documents with search and pagination")
+def list_authorized_documents(
+    q: str = Query(default="", max_length=120),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=50),
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    """Return ONLY documents the caller is authorized to read (never exposes unauthorized docs)."""
+    query_lower = q.strip().lower()
+    items: list[dict[str, object]] = []
+
+    if settings.database_url:
+        SessionLocal = get_session_factory()
+        with SessionLocal() as session:
+            tenant = _resolve_db_tenant(session, user)
+            if tenant is not None:
+                docs = session.execute(
+                    select(Document).where(Document.tenant_id == tenant.id, Document.deleted_at.is_(None))
+                ).scalars().all()
+                for doc in docs:
+                    grants = [(g.subject_type, g.subject_value, g.permission) for g in doc.access_grants]
+                    if not can_access_document(
+                        user,
+                        document_tenant_id=str(doc.tenant_id),
+                        document_classification=doc.classification,
+                        document_department=doc.department,
+                        grants=grants,
+                    ):
+                        continue
+                    if query_lower and query_lower not in doc.source_file.lower():
+                        continue
+                    items.append(
+                        {
+                            "id": str(doc.id),
+                            "source_file": doc.source_file,
+                            "classification": doc.classification,
+                            "department": doc.department,
+                            "status": doc.status,
+                            "version": doc.current_version_no,
+                            "char_count": doc.cleaned_char_count,
+                        }
+                    )
+    else:
+        seen: set[str] = set()
+        for c in build_mock_corpus_candidates(settings.data_dir, tenant_id=DEMO_TENANT_ID):
+            if c.source_file in seen:
+                continue
+            seen.add(c.source_file)
+            if not can_access_document(
+                user,
+                document_tenant_id=c.tenant_id,
+                document_classification=c.classification,
+                document_department=c.department,
+            ):
+                continue
+            if query_lower and query_lower not in c.source_file.lower():
+                continue
+            items.append(
+                {
+                    "id": c.document_id,
+                    "source_file": c.source_file,
+                    "classification": c.classification,
+                    "department": c.department,
+                    "status": "in_memory",
+                    "version": 1,
+                    "char_count": len(c.content),
+                }
+            )
+
+    total = len(items)
+    start = (page - 1) * page_size
+    return {
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "items": items[start : start + page_size],
+    }
+
+
+@router.get("/documents/{doc_id}", summary="Get authorized document detail and chunk previews")
+def get_document_detail(
+    doc_id: str,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    """Return document metadata and chunks only if caller passes backend RBAC."""
+    if settings.database_url:
+        try:
+            did = uuid.UUID(doc_id)
+        except ValueError as exc:
+            raise DocumentNotFoundError("Document not found.") from exc
+        SessionLocal = get_session_factory()
+        with SessionLocal() as session:
+            tenant = _resolve_db_tenant(session, user)
+            if tenant is None:
+                raise DocumentNotFoundError("Document not found.")
+            doc = session.execute(
+                select(Document).where(Document.id == did, Document.tenant_id == tenant.id)
+            ).scalar_one_or_none()
+            if doc is None:
+                raise DocumentNotFoundError("Document not found.")
+            grants = [(g.subject_type, g.subject_value, g.permission) for g in doc.access_grants]
+            if not can_access_document(
+                user,
+                document_tenant_id=str(doc.tenant_id),
+                document_classification=doc.classification,
+                document_department=doc.department,
+                grants=grants,
+            ):
+                raise AuthorizationError("Access denied to this document.")
+            chunks = session.execute(
+                select(DocumentChunk)
+                .where(DocumentChunk.document_id == doc.id)
+                .order_by(DocumentChunk.chunk_index)
+            ).scalars().all()
+            return {
+                "id": str(doc.id),
+                "source_file": doc.source_file,
+                "classification": doc.classification,
+                "department": doc.department,
+                "status": doc.status,
+                "chunks": [
+                    {
+                        "chunk_index": ch.chunk_index,
+                        "start_position": ch.start_position,
+                        "end_position": ch.end_position,
+                        "content": ch.content,
+                    }
+                    for ch in chunks
+                ],
+            }
+
+    chunks = [
+        c
+        for c in build_mock_corpus_candidates(settings.data_dir, tenant_id=DEMO_TENANT_ID)
+        if c.document_id == doc_id
+        and can_access_document(
+            user,
+            document_tenant_id=c.tenant_id,
+            document_classification=c.classification,
+            document_department=c.department,
+        )
+    ]
+    if not chunks:
+        raise DocumentNotFoundError("Document not found.")
+    return {
+        "id": doc_id,
+        "source_file": chunks[0].source_file,
+        "classification": chunks[0].classification,
+        "department": chunks[0].department,
+        "status": "in_memory",
+        "chunks": [
+            {
+                "chunk_index": c.chunk_index,
+                "start_position": c.start_position,
+                "end_position": c.end_position,
+                "content": c.content,
+            }
+            for c in chunks
+        ],
+    }
+
+
+@router.get("/jobs", summary="List ingestion job statuses for current tenant")
+def list_ingestion_jobs(user: AuthenticatedUser = Depends(resolve_request_user)) -> dict[str, object]:
+    if not settings.database_url:
+        return {"items": []}
+    SessionLocal = get_session_factory()
+    with SessionLocal() as session:
+        tenant = _resolve_db_tenant(session, user)
+        if tenant is None:
+            return {"items": []}
+        rows = session.execute(
+            select(IngestionJob)
+            .where(IngestionJob.tenant_id == tenant.id)
+            .order_by(IngestionJob.created_at.desc())
+            .limit(25)
+        ).scalars().all()
+        return {
+            "items": [
+                {
+                    "id": str(r.id),
+                    "source_file": r.source_file,
+                    "status": r.status,
+                    "total_chunks": r.total_chunks,
+                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                }
+                for r in rows
+            ]
+        }
+
+
+@router.get("/users", summary="List non-sensitive user accounts in tenant")
+def list_users(user: AuthenticatedUser = Depends(resolve_request_user)) -> dict[str, object]:
+    _require_admin_if_auth_enabled(user, _ADMIN_ONLY_ROLES)
+    if not settings.database_url:
+        return {"items": []}
+    SessionLocal = get_session_factory()
+    with SessionLocal() as session:
+        tenant = _resolve_db_tenant(session, user)
+        if tenant is None:
+            return {"items": []}
+        rows = session.execute(
+            select(User).where(User.tenant_id == tenant.id, User.deleted_at.is_(None))
+        ).scalars().all()
+        return {
+            "items": [
+                {
+                    "id": str(u.id),
+                    "email": u.email,
+                    "full_name": u.full_name,
+                    "role": u.role,
+                    "department": u.department,
+                    "is_active": u.is_active,
+                }
+                for u in rows
+            ]
+        }
+
+
+@router.get("/roles", summary="Return RBAC roles and permissions matrix")
+def list_roles() -> dict[str, object]:
+    return {"items": list(_ROLE_MATRIX)}
+
+
+@router.get("/organizations", summary="Return active organization / tenant metadata")
+def list_organizations(user: AuthenticatedUser = Depends(resolve_request_user)) -> dict[str, object]:
+    if not settings.database_url:
+        return {"items": [{"slug": "abc-corp", "name": "ABC Corporation (Demo)", "isolation": "tenant_id + RBAC"}]}
+    SessionLocal = get_session_factory()
+    with SessionLocal() as session:
+        tenant = _resolve_db_tenant(session, user)
+        if tenant is None:
+            return {"items": []}
+        return {
+            "items": [
+                {
+                    "id": str(tenant.id),
+                    "slug": tenant.slug,
+                    "name": tenant.name,
+                    "is_active": tenant.is_active,
+                    "isolation": "PostgreSQL RLS + tenant_id",
+                }
+            ]
+        }
+
+
+@router.get("/audit-logs", summary="List tenant-scoped security audit logs with pagination")
+def list_audit_logs(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=15, ge=1, le=50),
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    _require_admin_if_auth_enabled(user, _AUDIT_ROLES)
+    if not settings.database_url:
+        return {"total": 0, "page": page, "page_size": page_size, "items": []}
+    SessionLocal = get_session_factory()
+    with SessionLocal() as session:
+        tenant = _resolve_db_tenant(session, user)
+        if tenant is None:
+            return {"total": 0, "page": page, "page_size": page_size, "items": []}
+        rows = session.execute(
+            select(AuditLog)
+            .where(AuditLog.tenant_id == tenant.id)
+            .order_by(AuditLog.created_at.desc())
+            .limit(100)
+        ).scalars().all()
+        start = (page - 1) * page_size
+        sliced = rows[start : start + page_size]
+        return {
+            "total": len(rows),
+            "page": page,
+            "page_size": page_size,
+            "items": [
+                {
+                    "id": str(r.id),
+                    "action": r.action,
+                    "resource_type": r.resource_type,
+                    "resource_id": r.resource_id,
+                    "outcome": r.outcome,
+                    "request_id": r.request_id,
+                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                }
+                for r in sliced
+            ],
+        }
+
+
+@router.get("/settings", summary="Return non-sensitive system configuration")
+def get_system_settings(user: AuthenticatedUser = Depends(resolve_request_user)) -> dict[str, object]:
+    _require_admin_if_auth_enabled(user, _ADMIN_ONLY_ROLES)
+    return {
+        "app_name": settings.app_name,
+        "app_version": settings.app_version,
+        "app_env": settings.app_env,
+        "ai_provider": settings.ai_provider,
+        "embedding_dimension": settings.embedding_dimension,
+        "default_chunk_size": settings.default_chunk_size,
+        "default_chunk_overlap": settings.default_chunk_overlap,
+        "max_file_size_bytes": settings.max_file_size_bytes,
+        "auth_enabled": settings.auth_enabled,
+        "database_configured": bool(settings.database_url),
+    }

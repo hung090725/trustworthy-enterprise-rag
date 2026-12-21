@@ -6,164 +6,274 @@
   <title>Trustworthy Enterprise RAG Platform</title>
   <style>
     :root {
-      --bg: #f8fafc; --card: #ffffff; --navy: #1b365d; --teal: #0f766e;
+      --bg: #f1f5f9; --card: #ffffff; --navy: #1b365d; --teal: #0f766e;
       --text: #0f172a; --muted: #475569; --border: #cbd5e1;
       --ok-bg: #dcfce7; --ok-fg: #166534; --warn-bg: #fef3c7; --warn-fg: #92400e;
       --err-bg: #fee2e2; --err-fg: #991b1b;
     }
     * { box-sizing: border-box; }
-    body {
-      margin: 0; font-family: "Segoe UI", system-ui, sans-serif;
-      background: var(--bg); color: var(--text); line-height: 1.5;
-    }
+    body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
     header {
-      background: var(--navy); color: #fff; padding: 16px 24px;
+      background: var(--navy); color: #fff; padding: 14px 22px;
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
     }
     header h1 { margin: 0; font-size: 18px; }
-    header .sub { font-size: 12.5px; color: #cbd5e1; }
+    header .sub { font-size: 12px; color: #cbd5e1; }
     .badges { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .badge {
-      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
-      background: rgba(255,255,255,0.14); color: #fff; text-decoration: none;
-    }
+    .badge { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: rgba(255,255,255,0.14); color: #fff; text-decoration: none; }
     .badge.ok { background: #16a34a; }
     .badge.warn { background: #d97706; }
-    main { max-width: 1060px; margin: 22px auto; padding: 0 16px; display: grid; gap: 18px; }
+    nav.tabs {
+      background: #fff; border-bottom: 1px solid var(--border); padding: 8px 20px;
+      display: flex; gap: 6px; flex-wrap: wrap; position: sticky; top: 0; z-index: 10;
+    }
+    nav.tabs button {
+      background: transparent; color: var(--muted); border: 1px solid transparent;
+      padding: 6px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    nav.tabs button.active { background: var(--navy); color: #fff; }
+    nav.tabs button:hover:not(.active) { background: #f1f5f9; }
+    main { max-width: 1140px; margin: 18px auto; padding: 0 16px; display: grid; gap: 16px; }
+    .panel { display: none; gap: 16px; }
+    .panel.active { display: grid; }
     .card {
       background: var(--card); border: 1px solid var(--border); border-radius: 10px;
-      padding: 18px 20px; box-shadow: 0 1px 3px rgba(15,23,42,0.05);
+      padding: 16px 20px; box-shadow: 0 1px 3px rgba(15,23,42,0.05);
     }
-    .card h2 { margin: 0 0 10px; font-size: 16px; color: var(--navy); }
-    textarea, input[type="number"], select {
+    .card h2 { margin: 0 0 10px; font-size: 15.5px; color: var(--navy); }
+    textarea, input, select {
       padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
       font: inherit; font-size: 13.5px; background: #fff;
     }
     textarea { width: 100%; }
     .row { display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
-    button {
+    button.primary {
       background: var(--navy); color: #fff; border: 0; border-radius: 8px;
-      padding: 9px 16px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+      padding: 8px 15px; font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
     }
-    button:hover { background: #132847; }
-    button.secondary { background: #e2e8f0; color: var(--text); font-weight: 500; font-size: 13px; padding: 6px 11px; }
-    button.secondary:hover { background: #cbd5e1; }
+    button.secondary { background: #e2e8f0; color: var(--text); border: 0; border-radius: 8px; padding: 6px 11px; font-size: 12.5px; cursor: pointer; }
+    button.danger { background: #dc2626; color: #fff; border: 0; border-radius: 8px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
     button:disabled { opacity: 0.6; cursor: wait; }
-    .status-pill { display: inline-block; padding: 3px 10px; border-radius: 6px; font-size: 12.5px; font-weight: 700; }
+    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+    .grid4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+    .kpi { background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+    .kpi .val { font-size: 20px; font-weight: 700; color: var(--navy); }
+    .kpi .lbl { font-size: 12px; color: var(--muted); }
+    .status-pill { display: inline-block; padding: 3px 10px; border-radius: 6px; font-size: 12px; font-weight: 700; }
     .pill-verified { background: var(--ok-bg); color: var(--ok-fg); }
-    .pill-partial, .pill-insufficient { background: var(--warn-bg); color: var(--warn-fg); }
+    .pill-insufficient { background: var(--warn-bg); color: var(--warn-fg); }
     .pill-error { background: var(--err-bg); color: var(--err-fg); }
-    .answer-box {
-      margin-top: 12px; padding: 12px 14px; background: #f8fafc;
-      border-left: 4px solid var(--teal); border-radius: 6px; white-space: pre-wrap;
-    }
-    .citation {
-      margin-top: 8px; padding: 10px 12px; border: 1px solid #e2e8f0;
-      border-radius: 8px; font-size: 13px; background: #fff;
-    }
-    .citation code { background: #f1f5f9; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+    .answer-box { margin-top: 10px; padding: 12px; background: #f8fafc; border-left: 4px solid var(--teal); border-radius: 6px; white-space: pre-wrap; }
+    .citation { margin-top: 8px; padding: 10px; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 13px; background: #fff; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+    th, td { border-bottom: 1px solid #e2e8f0; padding: 8px; text-align: left; }
+    th { background: #f8fafc; color: var(--navy); font-weight: 600; }
     .muted { color: var(--muted); font-size: 13px; }
-    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; }
-    .rbac-bar {
-      background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 14px;
-      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
-    }
+    .hidden { display: none !important; }
   </style>
 </head>
 <body>
   <header>
     <div>
-      <h1>Trustworthy Enterprise RAG Platform</h1>
-      <div class="sub">PostgreSQL + pgvector (768d) · Evidence-first Verification · Multi-Tenant RBAC</div>
+      <h1>Trustworthy Enterprise AI Knowledge Platform</h1>
+      <div class="sub">PostgreSQL + pgvector · Evidence-first Citations · Multi-Tenant RBAC · Observability</div>
     </div>
     <div class="badges">
-      <span id="healthBadge" class="badge">Đang kiểm tra hệ thống...</span>
-      <a class="badge" href="/docs" target="_blank">Swagger API (/docs)</a>
+      <span id="healthBadge" class="badge">Đang kiểm tra...</span>
+      <span id="authBadge" class="badge">Chế độ Demo RBAC</span>
+      <a class="badge" href="/docs" target="_blank">Swagger (/docs)</a>
     </div>
   </header>
 
+  <nav class="tabs" id="mainNav">
+    <button class="active" onclick="switchTab('chat', this)">AI Chat &amp; Search</button>
+    <button onclick="switchTab('docs', this)">Tài liệu &amp; Upload</button>
+    <button onclick="switchTab('dashboard', this)">Dashboard &amp; Jobs</button>
+    <button onclick="switchTab('eval', this)">Evaluation</button>
+    <button id="navAdminBtn" onclick="switchTab('admin', this)">Quản trị &amp; Audit</button>
+    <button onclick="switchTab('login', this)">Đăng nhập</button>
+  </nav>
+
   <main>
-    <section class="card">
-      <h2>0. Giả lập Đăng nhập &amp; Phân quyền (RBAC / Tenant Isolation Demo)</h2>
-      <div class="rbac-bar">
-        <div>
-          <label class="muted"><strong>Người dùng đang đóng vai:</strong> </label>
-          <select id="profileSelect" onchange="updateProfileNote()"></select>
+    <!-- TAB 1: AI CHAT, KNOWLEDGE SEARCH & CITATION VIEWER -->
+    <section id="tab-chat" class="panel active">
+      <div class="card">
+        <h2>Ngữ cảnh Quyền truy cập (Demo RBAC hoặc JWT)</h2>
+        <div class="row" style="justify-content:space-between">
+          <div>
+            <select id="profileSelect" onchange="updateProfileNote()"></select>
+          </div>
+          <div id="profileNote" class="muted"></div>
         </div>
-        <div id="profileNote" class="muted"></div>
+      </div>
+
+      <div class="card">
+        <h2>AI Chat &amp; Knowledge Search (Evidence-first + Citation Viewer)</h2>
+        <textarea id="questionInput" rows="2" placeholder="Nhập câu hỏi về quy trình, nghỉ phép, bảo mật hoặc tài liệu nội bộ..."></textarea>
+        <div class="row">
+          <button id="askBtn" class="primary" onclick="askQuestion()">Hỏi &amp; Kiểm chứng</button>
+          <label class="muted"><input id="useDbToggle" type="checkbox" checked /> Truy vấn Neon PostgreSQL + pgvector</label>
+        </div>
+        <div class="row">
+          <button class="secondary" onclick="setSample('Nhân sự chính thức tại ABC Corporation được hưởng bao nhiêu ngày nghỉ phép năm?')">Mẫu 1: Phép năm</button>
+          <button class="secondary" onclick="setSample('Thời gian phản hồi sự cố mức P1 tại IT Helpdesk là bao lâu?')">Mẫu 2: SLA P1</button>
+          <button class="secondary" onclick="setSample('Cổ tức quý IV năm 2026 của ABC Corporation là bao nhiêu phần trăm?')">Mẫu 3: Ngoài phạm vi</button>
+        </div>
+        <div id="askResult"></div>
       </div>
     </section>
 
-    <section class="card">
-      <h2>1. Hỏi đáp Evidence-first RAG (Gemini + Kiểm chứng trích dẫn)</h2>
-      <textarea id="questionInput" rows="2" placeholder="Nhập câu hỏi về quy trình, nghỉ phép, bảo mật hoặc tài liệu bạn vừa upload..."></textarea>
-      <div class="row">
-        <button id="askBtn" onclick="askQuestion()">Hỏi &amp; Kiểm chứng</button>
-        <label class="muted"><input id="useDbToggle" type="checkbox" checked /> Truy vấn trực tiếp Neon PostgreSQL + pgvector</label>
-      </div>
-      <div class="row">
-        <button class="secondary" onclick="setSample('Nhân sự chính thức tại ABC Corporation được hưởng bao nhiêu ngày nghỉ phép năm?')">Mẫu 1: Phép năm</button>
-        <button class="secondary" onclick="setSample('Thời gian phản hồi sự cố mức P1 tại IT Helpdesk là bao lâu?')">Mẫu 2: SLA P1</button>
-        <button class="secondary" onclick="setSample('Cổ tức quý IV năm 2026 của ABC Corporation là bao nhiêu phần trăm?')">Mẫu 3: Ngoài phạm vi (từ chối)</button>
-      </div>
-      <div id="askResult"></div>
-    </section>
-
-    <div class="grid2">
-      <section class="card">
-        <h2>2. Nạp &amp; Lưu tài liệu (.txt, .pdf, .docx) vào Neon</h2>
-        <input id="fileInput" type="file" accept=".txt,.pdf,.docx" />
-        <div class="row">
-          <label class="muted">chunk_size: <input id="chunkSize" type="number" value="400" style="width:78px" /></label>
-          <label class="muted">overlap: <input id="chunkOverlap" type="number" value="80" style="width:68px" /></label>
-        </div>
-        <div class="row">
-          <label class="muted">Phân loại:
+    <!-- TAB 2: DOCUMENT MANAGEMENT, UPLOAD, DETAIL & INGESTION STATUS -->
+    <section id="tab-docs" class="panel">
+      <div class="grid2">
+        <div class="card">
+          <h2>Upload Document (.txt, .md, .html, .csv, .pdf, .docx)</h2>
+          <input id="fileInput" type="file" accept=".txt,.md,.html,.htm,.csv,.pdf,.docx" />
+          <div class="row">
+            <label class="muted">chunk_size: <input id="chunkSize" type="number" value="400" style="width:78px" /></label>
+            <label class="muted">overlap: <input id="chunkOverlap" type="number" value="80" style="width:68px" /></label>
+          </div>
+          <div class="row">
             <select id="docClass">
-              <option value="internal">internal (mọi nhân viên)</option>
-              <option value="public">public (công khai nội bộ)</option>
-              <option value="confidential">confidential (chỉ phòng ban / admin)</option>
-              <option value="restricted">restricted (hạn chế tối đa)</option>
+              <option value="internal">internal</option>
+              <option value="public">public</option>
+              <option value="confidential">confidential</option>
+              <option value="restricted">restricted</option>
             </select>
-          </label>
-          <label class="muted">Phòng ban:
             <select id="docDept">
-              <option value="">-- Không giới hạn --</option>
-              <option value="hr">hr (Nhân sự)</option>
-              <option value="sales">sales (Kinh doanh)</option>
-              <option value="it">it (Kỹ thuật)</option>
+              <option value="">-- Không giới hạn phòng --</option>
+              <option value="hr">hr</option>
+              <option value="sales">sales</option>
+              <option value="it">it</option>
             </select>
-          </label>
+          </div>
+          <div class="row">
+            <label class="muted"><input id="persistDbToggle" type="checkbox" checked /> Lưu Neon Postgres + 768d</label>
+            <button id="uploadBtn" class="primary" onclick="uploadDoc()">Upload &amp; Index</button>
+          </div>
+          <div id="uploadResult" class="muted" style="margin-top:10px"></div>
         </div>
-        <div class="row">
-          <label class="muted"><input id="persistDbToggle" type="checkbox" checked /> Lưu vào Neon Postgres + Embedding 768d</label>
-          <button id="uploadBtn" onclick="uploadDoc()">Upload &amp; Index</button>
-        </div>
-        <div id="uploadResult" class="muted" style="margin-top:10px"></div>
-      </section>
 
-      <section class="card">
-        <h2>3. Tài liệu mẫu sẵn có (ABC Corporation)</h2>
-        <div id="docList" class="muted">Đang tải danh sách...</div>
-      </section>
-    </div>
+        <div class="card">
+          <h2>Document Management (Tìm kiếm &amp; Phân trang theo quyền)</h2>
+          <div class="row">
+            <input id="docSearchInput" type="text" placeholder="Tìm theo tên tài liệu..." />
+            <button class="secondary" onclick="loadDocuments(1)">Tìm kiếm</button>
+          </div>
+          <div id="docTableBox" class="muted">Đang tải...</div>
+          <div class="row" id="docPager"></div>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <h2>Document Detail &amp; Chunk Preview</h2>
+          <div id="docDetailBox" class="muted">Chọn 1 tài liệu ở bảng trên để xem chi tiết.</div>
+        </div>
+        <div class="card">
+          <h2>Ingestion Status (Jobs)</h2>
+          <div id="jobsBox" class="muted">Đang tải trạng thái job...</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: OBSERVABILITY DASHBOARD -->
+    <section id="tab-dashboard" class="panel">
+      <div class="card">
+        <h2>System Observability &amp; Reliability Dashboard</h2>
+        <button class="secondary" onclick="loadMetrics()">Làm mới chỉ số</button>
+        <div id="metricsBox" class="grid4" style="margin-top:12px"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: EVALUATION DASHBOARD -->
+    <section id="tab-eval" class="panel">
+      <div class="card">
+        <h2>Quality Evaluation Dashboard</h2>
+        <div class="row">
+          <button class="primary" onclick="runEvalSummary()">Chạy Benchmark Golden QA</button>
+          <button class="secondary" onclick="loadEvalHistory()">Xem lịch sử phiên bản</button>
+        </div>
+        <div id="evalResultBox" class="muted" style="margin-top:12px">Bấm nút để chạy đánh giá định lượng thực tế.</div>
+      </div>
+    </section>
+
+    <!-- TAB 5: USER, ROLE, ORGANIZATION, AUDIT LOGS & SYSTEM SETTINGS -->
+    <section id="tab-admin" class="panel">
+      <div class="grid2">
+        <div class="card">
+          <h2>User Management</h2>
+          <div id="usersBox" class="muted">Đang tải...</div>
+        </div>
+        <div class="card">
+          <h2>Organization &amp; Role Matrix</h2>
+          <div id="orgsBox" class="muted"></div>
+          <div id="rolesBox" class="muted" style="margin-top:10px"></div>
+        </div>
+      </div>
+      <div class="grid2">
+        <div class="card">
+          <h2>Audit Logs</h2>
+          <div id="auditBox" class="muted">Đang tải...</div>
+        </div>
+        <div class="card">
+          <h2>System Settings (Non-sensitive)</h2>
+          <div id="settingsBox" class="muted">Đang tải...</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 6: LOGIN -->
+    <section id="tab-login" class="panel">
+      <div class="card" style="max-width:480px">
+        <h2>Đăng nhập tài khoản Doanh nghiệp (JWT)</h2>
+        <div class="row"><input id="loginTenant" value="abc-corp" placeholder="Tenant slug" style="width:100%" /></div>
+        <div class="row"><input id="loginEmail" type="email" placeholder="Email doanh nghiệp" style="width:100%" /></div>
+        <div class="row"><input id="loginPass" type="password" placeholder="Mật khẩu (>= 8 ký tự)" style="width:100%" /></div>
+        <div class="row">
+          <button class="primary" onclick="doLogin()">Đăng nhập</button>
+          <button class="secondary" onclick="doLogout()">Đăng xuất</button>
+        </div>
+        <div id="loginMsg" class="muted" style="margin-top:10px"></div>
+      </div>
+    </section>
   </main>
 
   <script>
     let PROFILES = [];
+    let JWT_TOKEN = "";
+    let DOC_PAGE = 1;
 
-    function setSample(text) {
-      document.getElementById("questionInput").value = text;
+    function switchTab(tabId, btn) {
+      document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+      document.querySelectorAll("#mainNav button").forEach(b => b.classList.remove("active"));
+      document.getElementById("tab-" + tabId).classList.add("active");
+      if (btn) btn.classList.add("active");
+      if (tabId === "docs") { loadDocuments(DOC_PAGE); loadJobs(); }
+      if (tabId === "dashboard") loadMetrics();
+      if (tabId === "eval") loadEvalHistory();
+      if (tabId === "admin") loadAdminPanels();
     }
+
+    function setSample(text) { document.getElementById("questionInput").value = text; }
 
     function selectedProfile() {
       const id = document.getElementById("profileSelect").value;
       return PROFILES.find(p => p.id === id) || { tenant_slug: "abc-corp", role: "viewer", department: "sales", description: "" };
     }
 
+    function authHeaders(extra = {}) {
+      const p = selectedProfile();
+      const h = { ...extra, "X-Demo-Tenant": p.tenant_slug, "X-Demo-Role": p.role, "X-Demo-Department": p.department || "" };
+      if (JWT_TOKEN) h["Authorization"] = "Bearer " + JWT_TOKEN;
+      return h;
+    }
+
     function updateProfileNote() {
       const p = selectedProfile();
       document.getElementById("profileNote").textContent = p.description || "";
+      const isAdmin = ["admin", "org_admin", "super_admin", "auditor"].includes(p.role);
+      document.getElementById("navAdminBtn").classList.toggle("hidden", !isAdmin && !JWT_TOKEN);
     }
 
     async function loadInit() {
@@ -175,35 +285,18 @@
         if (db.reachable && db.pgvector) {
           badge.textContent = "Neon PostgreSQL + pgvector: Sẵn sàng";
           badge.className = "badge ok";
-          document.getElementById("useDbToggle").checked = true;
-          document.getElementById("persistDbToggle").checked = true;
         } else {
-          badge.textContent = "Chế độ Local (chưa kết nối DB)";
+          badge.textContent = "Chế độ Local";
           badge.className = "badge warn";
-          document.getElementById("useDbToggle").checked = false;
-          document.getElementById("persistDbToggle").checked = false;
         }
-      } catch {
-        badge.textContent = "Lỗi kết nối";
-        badge.className = "badge warn";
-      }
+      } catch { badge.textContent = "Lỗi kết nối"; badge.className = "badge warn"; }
 
       try {
         const pRes = await fetch("/api/v1/rag/demo-profiles");
         PROFILES = await pRes.json();
-        const sel = document.getElementById("profileSelect");
-        sel.innerHTML = PROFILES.map(p => `<option value="${p.id}">${p.label}</option>`).join("");
+        document.getElementById("profileSelect").innerHTML = PROFILES.map(p => `<option value="${p.id}">${p.label}</option>`).join("");
         updateProfileNote();
       } catch {}
-
-      try {
-        const dRes = await fetch("/api/v1/ingestion/documents");
-        const dData = await dRes.json();
-        const list = (dData.documents || []).map(f => `<div>• <code>${f}</code></div>`).join("");
-        document.getElementById("docList").innerHTML = list || "Không có tài liệu.";
-      } catch {
-        document.getElementById("docList").textContent = "Không tải được danh sách.";
-      }
     }
 
     async function askQuestion() {
@@ -215,21 +308,10 @@
       btn.disabled = true;
       box.innerHTML = '<div class="muted" style="margin-top:10px">Đang truy xuất theo quyền RBAC &amp; kiểm chứng trích dẫn...</div>';
       try {
-        const headers = {
-          "Content-Type": "application/json",
-          "X-Demo-Tenant": p.tenant_slug,
-          "X-Demo-Role": p.role,
-          "X-Demo-Department": p.department || ""
-        };
         const res = await fetch("/api/v1/rag/ask", {
           method: "POST",
-          headers,
-          body: JSON.stringify({
-            question: q,
-            top_k: 3,
-            use_db: document.getElementById("useDbToggle").checked,
-            tenant_slug: p.tenant_slug
-          })
+          headers: authHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ question: q, top_k: 3, use_db: document.getElementById("useDbToggle").checked, tenant_slug: p.tenant_slug })
         });
         const data = await res.json();
         if (!res.ok) {
@@ -239,32 +321,31 @@
         const pillCls = data.status === "verified" ? "pill-verified" : "pill-insufficient";
         const claimsHtml = (data.verified_claims || []).map(c =>
           `<div class="citation">
-            <div><strong>Nguồn:</strong> <code>${c.source_file}#chunk-${c.chunk_index}</code> (vị trí ký tự <code>${c.start_position}–${c.end_position}</code>)</div>
+            <div><strong>Citation Viewer:</strong> <code>${c.source_location || (c.source_file + '#chunk-' + c.chunk_index)}</code> | Loại: <code>${c.evidence_type || 'direct_evidence'}</code></div>
             <div><strong>Trích nguyên văn:</strong> "${c.quote}"</div>
           </div>`
         ).join("");
-        const rejCount = (data.rejected_claims || []).length;
+        const warn = data.has_contradiction ? `<div class="status-pill pill-error" style="margin-top:8px">Cảnh báo mâu thuẫn: ${data.contradiction_note}</div>` : "";
         box.innerHTML = `
-          <div style="margin-top:12px">
-            <span class="status-pill ${pillCls}">Trạng thái: ${data.status}</span>
-            <span class="muted" style="margin-left:8px">Nguồn: <code>${data.data_source}</code> | Quyền: <code>${data.active_tenant}/${data.active_role}${data.active_department ? '/' + data.active_department : ''}</code> | Kiểm chứng: ${Math.round((data.verification_ratio || 0) * 100)}% (Loại: ${rejCount})</span>
+          <div style="margin-top:10px">
+            <span class="status-pill ${pillCls}">${data.status}</span>
+            <span class="muted">Nguồn: <code>${data.data_source}</code> | Quyền: <code>${data.active_tenant}/${data.active_role}</code> | Kiểm chứng: ${Math.round((data.verification_ratio || 0) * 100)}%</span>
           </div>
+          ${warn}
           <div class="answer-box">${data.answer}</div>
           ${claimsHtml}
         `;
-      } finally {
-        btn.disabled = false;
-      }
+      } finally { btn.disabled = false; }
     }
 
     async function uploadDoc() {
       const fileInput = document.getElementById("fileInput");
       const out = document.getElementById("uploadResult");
       const btn = document.getElementById("uploadBtn");
-      if (!fileInput.files.length) { out.textContent = "Hãy chọn 1 file .txt, .pdf hoặc .docx trước."; return; }
+      if (!fileInput.files.length) { out.textContent = "Hãy chọn file trước."; return; }
       const p = selectedProfile();
       btn.disabled = true;
-      out.textContent = "Đang trích xuất văn bản, cắt đoạn và tạo embedding 768d...";
+      out.textContent = "Đang xử lý & tạo embedding...";
       try {
         const form = new FormData();
         form.append("file", fileInput.files[0]);
@@ -275,20 +356,119 @@
         form.append("tenant_slug", p.tenant_slug === "other-corp" ? "abc-corp" : p.tenant_slug);
         form.append("classification", document.getElementById("docClass").value);
         form.append("department", document.getElementById("docDept").value);
-
         const res = await fetch("/api/v1/ingestion/upload", { method: "POST", body: form });
         const data = await res.json();
-        if (!res.ok) {
-          out.innerHTML = `<span class="status-pill pill-error">${data.error_code}</span> ${data.message}`;
-          return;
-        }
-        const dbMsg = data.persisted_to_db
-          ? ` | Đã lưu Neon DB (<code>${data.classification}</code>, id: <code>${data.document_id}</code>)`
-          : " | Chế độ chỉ cắt đoạn (chưa lưu DB)";
-        out.innerHTML = `<strong>${data.source_file}</strong>: ${data.total_chunks} chunks (${data.cleaned_char_count} ký tự)${dbMsg}`;
-      } finally {
-        btn.disabled = false;
-      }
+        if (!res.ok) { out.innerHTML = `<span class="status-pill pill-error">${data.error_code}</span> ${data.message}`; return; }
+        out.innerHTML = `<strong>${data.source_file}</strong>: ${data.total_chunks} chunks (${data.cleaned_char_count} ký tự)`;
+        loadDocuments(1); loadJobs();
+      } finally { btn.disabled = false; }
+    }
+
+    async function loadDocuments(page = 1) {
+      DOC_PAGE = page;
+      const q = encodeURIComponent(document.getElementById("docSearchInput").value.trim());
+      const box = document.getElementById("docTableBox");
+      box.textContent = "Đang tải tài liệu được phép...";
+      const res = await fetch(`/api/v1/admin/documents?q=${q}&page=${page}&page_size=5`, { headers: authHeaders() });
+      const data = await res.json();
+      if (!data.items || !data.items.length) { box.textContent = "Không có tài liệu phù hợp hoặc bạn không có quyền."; return; }
+      box.innerHTML = `<table><tr><th>Tên file</th><th>Phân loại</th><th>Phòng</th><th></th></tr>` +
+        data.items.map(d => `<tr><td><code>${d.source_file}</code></td><td>${d.classification}</td><td>${d.department || '-'}</td><td><button class="secondary" onclick="viewDoc('${d.id}')">Chi tiết</button></td></tr>`).join("") +
+        `</table>`;
+      const pages = Math.max(1, Math.ceil(data.total / 5));
+      document.getElementById("docPager").innerHTML = `<span class="muted">Trang ${page}/${pages}</span>` +
+        (page > 1 ? `<button class="secondary" onclick="loadDocuments(${page - 1})">Trước</button>` : "") +
+        (page < pages ? `<button class="secondary" onclick="loadDocuments(${page + 1})">Sau</button>` : "");
+    }
+
+    async function viewDoc(id) {
+      const box = document.getElementById("docDetailBox");
+      box.textContent = "Đang tải chi tiết...";
+      const res = await fetch(`/api/v1/admin/documents/${encodeURIComponent(id)}`, { headers: authHeaders() });
+      const data = await res.json();
+      if (!res.ok) { box.innerHTML = `<span class="status-pill pill-error">${data.error_code}</span> ${data.message}`; return; }
+      box.innerHTML = `<div><strong>${data.source_file}</strong> (${data.classification})</div>` +
+        (data.chunks || []).slice(0, 5).map(c => `<div class="citation"><strong>Chunk #${c.chunk_index}</strong>: ${c.content.slice(0, 180)}...</div>`).join("");
+    }
+
+    async function loadJobs() {
+      const res = await fetch("/api/v1/admin/jobs", { headers: authHeaders() });
+      const data = await res.json();
+      const box = document.getElementById("jobsBox");
+      if (!data.items || !data.items.length) { box.textContent = "Chưa có ingestion job nào trong DB."; return; }
+      box.innerHTML = `<table><tr><th>File</th><th>Trạng thái</th><th>Chunks</th></tr>` +
+        data.items.slice(0, 8).map(j => `<tr><td><code>${j.source_file}</code></td><td>${j.status}</td><td>${j.total_chunks}</td></tr>`).join("") + `</table>`;
+    }
+
+    async function loadMetrics() {
+      const res = await fetch("/metrics");
+      const m = await res.json();
+      document.getElementById("metricsBox").innerHTML = `
+        <div class="kpi"><div class="val">${m.http.total_requests}</div><div class="lbl">HTTP Requests (${m.http.avg_latency_ms} ms)</div></div>
+        <div class="kpi"><div class="val">${m.embedding.calls_total}</div><div class="lbl">Embedding Calls (${m.circuit_breakers.embedding})</div></div>
+        <div class="kpi"><div class="val">${m.llm.calls_total}</div><div class="lbl">LLM Calls (${m.circuit_breakers.llm})</div></div>
+        <div class="kpi"><div class="val">${m.rag.verified} / ${m.rag.insufficient_evidence}</div><div class="lbl">Verified / Abstained</div></div>
+      `;
+    }
+
+    async function runEvalSummary() {
+      const box = document.getElementById("evalResultBox");
+      box.textContent = "Đang chạy bộ kiểm chuẩn...";
+      const res = await fetch("/api/v1/rag/eval/summary");
+      const d = await res.json();
+      box.innerHTML = `<div class="grid4">
+        <div class="kpi"><div class="val">${d.mean_recall_at_k}</div><div class="lbl">Recall@${d.top_k}</div></div>
+        <div class="kpi"><div class="val">${d.mean_mrr}</div><div class="lbl">MRR</div></div>
+        <div class="kpi"><div class="val">${d.mean_ndcg_at_k}</div><div class="lbl">NDCG@${d.top_k}</div></div>
+        <div class="kpi"><div class="val">${d.abstention_accuracy}</div><div class="lbl">Abstention Acc (${d.passed_gate ? 'PASS' : 'FAIL'})</div></div>
+      </div>`;
+    }
+
+    async function loadEvalHistory() {
+      const res = await fetch("/api/v1/rag/eval/history");
+      const d = await res.json();
+      if (!d.total_runs) return;
+      document.getElementById("evalResultBox").textContent = `Đã lưu ${d.total_runs} phiên bản đánh giá.`;
+    }
+
+    async function loadAdminPanels() {
+      const [uRes, rRes, oRes, aRes, sRes] = await Promise.all([
+        fetch("/api/v1/admin/users", { headers: authHeaders() }),
+        fetch("/api/v1/admin/roles"),
+        fetch("/api/v1/admin/organizations", { headers: authHeaders() }),
+        fetch("/api/v1/admin/audit-logs", { headers: authHeaders() }),
+        fetch("/api/v1/admin/settings", { headers: authHeaders() }),
+      ]);
+      const u = await uRes.json(), r = await rRes.json(), o = await oRes.json(), a = await aRes.json(), s = await sRes.json();
+      document.getElementById("usersBox").innerHTML = uRes.ok ? ((u.items || []).map(x => `<div>• ${x.email} (<code>${x.role}</code>)</div>`).join("") || "Chưa có user DB.") : u.message;
+      document.getElementById("rolesBox").innerHTML = (r.items || []).map(x => `<div>• <code>${x.role}</code>: ${x.permissions.join(", ")}</div>`).join("");
+      document.getElementById("orgsBox").innerHTML = (o.items || []).map(x => `<div><strong>${x.name}</strong> (<code>${x.slug}</code>) — ${x.isolation}</div>`).join("");
+      document.getElementById("auditBox").innerHTML = aRes.ok ? ((a.items || []).slice(0, 8).map(x => `<div>• <code>${x.action}</code> [${x.outcome}] (${x.request_id})</div>`).join("") || "Chưa có log.") : a.message;
+      document.getElementById("settingsBox").innerHTML = sRes.ok ? `<pre style="margin:0;font-size:12px">${JSON.stringify(s, null, 2)}</pre>` : s.message;
+    }
+
+    async function doLogin() {
+      const msg = document.getElementById("loginMsg");
+      const res = await fetch("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tenant_slug: document.getElementById("loginTenant").value, email: document.getElementById("loginEmail").value, password: document.getElementById("loginPass").value })
+      });
+      const d = await res.json();
+      if (!res.ok) { msg.innerHTML = `<span class="status-pill pill-error">${d.error_code}</span> ${d.message}`; return; }
+      JWT_TOKEN = d.access_token;
+      document.getElementById("authBadge").textContent = `JWT: ${d.role}`;
+      document.getElementById("authBadge").className = "badge ok";
+      msg.textContent = "Đăng nhập thành công!";
+      updateProfileNote();
+    }
+
+    async function doLogout() {
+      if (JWT_TOKEN) await fetch("/api/v1/auth/logout", { method: "POST", headers: authHeaders() });
+      JWT_TOKEN = "";
+      document.getElementById("authBadge").textContent = "Chế độ Demo RBAC";
+      document.getElementById("authBadge").className = "badge";
+      document.getElementById("loginMsg").textContent = "Đã thu hồi phiên đăng nhập.";
     }
 
     loadInit();

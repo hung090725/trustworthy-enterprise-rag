@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 import json
+import time
 
 from fastapi import Header
 from sqlalchemy import select
@@ -11,6 +12,7 @@ from app.ai.ollama_client import AIProviderError, EmbeddingProvider, LLMProvider
 from app.core.config import settings
 from app.core.exceptions import AuthorizationError, LLMOutputError, LLMUnavailableError
 from app.core.metrics import metrics_collector
+from app.core.resilience import CircuitOpenError, embedding_circuit_breaker, llm_circuit_breaker
 from app.core.security import VALID_ROLES, AuthenticatedUser, get_optional_user, require_auth
 from app.db.models import Tenant
 from app.db.repository import DocumentRepository
@@ -166,9 +168,12 @@ def ask_question(
         active_candidates = _fetch_db_candidates(user=user, tenant_slug=tenant_slug)
         if active_candidates:
             active_embedder = embedder or get_embedder()
+            t_emb = time.perf_counter()
             try:
-                query_embedding = active_embedder.embed([question])[0]
-            except AIProviderError as exc:
+                query_embedding = embedding_circuit_breaker.call(lambda: active_embedder.embed([question])[0])
+                metrics_collector.record_embedding((time.perf_counter() - t_emb) * 1000.0, error=False)
+            except (AIProviderError, CircuitOpenError) as exc:
+                metrics_collector.record_embedding((time.perf_counter() - t_emb) * 1000.0, error=True)
                 raise LLMUnavailableError(
                     "Configured AI embedding provider is unavailable or lacks valid credentials in .env."
                 ) from exc
@@ -187,13 +192,19 @@ def ask_question(
     hits = LexicalPhraseReranker().rerank(question, hits, top_k=top_k)
     evidence = [hit.candidate for hit in hits]
 
+    t_llm = time.perf_counter()
     try:
-        result = answer_with_evidence_verification(question=question, evidence=evidence, llm=llm)
-    except AIProviderError as exc:
+        result = llm_circuit_breaker.call(
+            lambda: answer_with_evidence_verification(question=question, evidence=evidence, llm=llm)
+        )
+        metrics_collector.record_llm((time.perf_counter() - t_llm) * 1000.0, error=False)
+    except (AIProviderError, CircuitOpenError) as exc:
+        metrics_collector.record_llm((time.perf_counter() - t_llm) * 1000.0, error=True)
         raise LLMUnavailableError(
             "Configured AI provider is unavailable or lacks valid credentials in .env."
         ) from exc
     except (json.JSONDecodeError, ValueError) as exc:
+        metrics_collector.record_llm((time.perf_counter() - t_llm) * 1000.0, error=True)
         raise LLMOutputError("LLM returned output that is not valid structured JSON claims.") from exc
     metrics_collector.record_rag_outcome(result.status)
     return result, hits, data_source

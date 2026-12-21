@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
+from app.api.admin_routes import router as admin_router
 from app.api.auth_routes import router as auth_router
 from app.api.routes import router as ingestion_router
 from app.api.schemas import ErrorResponse, HealthResponse
@@ -76,7 +77,10 @@ def create_app() -> FastAPI:
 
         incoming_id = request.headers.get("X-Request-ID", "")
         request_id = incoming_id if _SAFE_REQUEST_ID_RE.match(incoming_id) else str(uuid.uuid4())
+        incoming_corr = request.headers.get("X-Correlation-ID", "")
+        correlation_id = incoming_corr if _SAFE_REQUEST_ID_RE.match(incoming_corr) else request_id
         request.state.request_id = request_id
+        request.state.correlation_id = correlation_id
 
         t0 = time.perf_counter()
         response = await call_next(request)
@@ -84,6 +88,7 @@ def create_app() -> FastAPI:
         metrics_collector.record_http(response.status_code, latency_ms)
 
         response.headers["X-Request-ID"] = request_id
+        response.headers["X-Correlation-ID"] = correlation_id
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -97,11 +102,13 @@ def create_app() -> FastAPI:
 
     @application.exception_handler(DocumentIngestionError)
     async def handle_ingestion_error(_request: Request, exc: DocumentIngestionError) -> JSONResponse:
+        metrics_collector.record_error_code(exc.error_code)
         body = ErrorResponse(error_code=exc.error_code, message=exc.message)
         return JSONResponse(status_code=exc.status_code, content=body.model_dump())
 
     @application.exception_handler(RequestValidationError)
     async def handle_validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        metrics_collector.record_error_code("VALIDATION_ERROR")
         sanitized_errors = [
             {"loc": list(err.get("loc", [])), "msg": err.get("msg", ""), "type": err.get("type", "")}
             for err in exc.errors()
@@ -115,6 +122,7 @@ def create_app() -> FastAPI:
 
     @application.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        metrics_collector.record_error_code("INTERNAL_SERVER_ERROR")
         request_id = getattr(request.state, "request_id", "unknown")
         logger.exception("Unhandled error [request_id=%s]: %s", request_id, type(exc).__name__)
         body = ErrorResponse(
@@ -156,6 +164,7 @@ def create_app() -> FastAPI:
         return FileResponse(Path(__file__).resolve().parent / "app" / "static" / "index.html")
 
     application.include_router(auth_router)
+    application.include_router(admin_router)
     application.include_router(ingestion_router)
     application.include_router(rag_router)
     return application

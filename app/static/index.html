@@ -120,6 +120,7 @@
           <button class="secondary" onclick="setSample('Cổ tức quý IV năm 2026 của ABC Corporation là bao nhiêu phần trăm?')">Mẫu 3: Ngoài phạm vi</button>
         </div>
         <div id="askResult"></div>
+        <div id="chatHistoryBox" class="muted" style="margin-top:12px"></div>
       </div>
     </section>
 
@@ -248,6 +249,7 @@
     let PROFILES = [];
     let JWT_TOKEN = "";
     let DOC_PAGE = 1;
+    const CHAT_HISTORY = [];
 
     function switchTab(tabId, btn) {
       document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
@@ -340,6 +342,10 @@
           <div class="answer-box">${data.answer}</div>
           ${claimsHtml}
         `;
+        CHAT_HISTORY.unshift({ q, status: data.status, answer: data.answer });
+        document.getElementById("chatHistoryBox").innerHTML =
+          "<strong>Lịch sử hội thoại phiên (" + CHAT_HISTORY.length + "):</strong>" +
+          CHAT_HISTORY.slice(0, 5).map(h => `<div class="citation"><strong>Q:</strong> ${h.q} <span class="status-pill">${h.status}</span></div>`).join("");
       } finally { btn.disabled = false; }
     }
 

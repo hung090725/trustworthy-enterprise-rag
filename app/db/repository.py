@@ -68,6 +68,7 @@ class DocumentRepository:
         mime_type: str = "text/plain",
         created_by_user_id: str | uuid.UUID | None = None,
         embeddings: Sequence[Sequence[float]] | None = None,
+        expected_dimension: int | None = None,
         grants: Sequence[tuple[str, str, str]] = (),
         request_id: str = "system",
     ) -> tuple[Document, bool]:
@@ -136,13 +137,22 @@ class DocumentRepository:
             else settings.ollama_embedding_model
         )
 
+        bind = self.session.get_bind()
+        is_pg = bind is not None and bind.dialect.name == "postgresql"
         for idx, chunk in enumerate(result.chunks):
             vec = list(embeddings[idx]) if embeddings is not None else None
-            valid_vec, vec_status = (
-                validate_vector_payload(vec, expected_dimension=len(vec))
-                if vec is not None
-                else (False, "pending")
-            )
+            if vec is not None:
+                target_dim = expected_dimension if expected_dimension is not None else (
+                    settings.embedding_dimension if is_pg else len(vec)
+                )
+                valid_vec, raw_vec_status = validate_vector_payload(vec, expected_dimension=target_dim)
+                vec_status = (
+                    "invalid_dimension"
+                    if raw_vec_status.startswith("dimension_mismatch")
+                    else ("ready" if valid_vec else "failed")
+                )
+            else:
+                valid_vec, vec_status = False, "pending"
             c_hash = sha256_text(chunk.content)
             chunk_row = DocumentChunk(
                 tenant_id=tid,

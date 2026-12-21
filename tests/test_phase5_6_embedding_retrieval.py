@@ -310,7 +310,7 @@ class TestPhase6EnterpriseRetrieval:
 
     def test_pgvector_hybrid_sql_includes_fts_tsvector_and_security_filters(self) -> None:
         sql = build_pgvector_hybrid_sql()
-        assert "to_tsvector('simple', dc.content)" in sql
+        assert "to_tsvector('simple', coalesce(dc.content, ''))" in sql
         assert "plainto_tsquery('simple', :query_text)" in sql
         assert "ts_rank_cd" in sql
         assert "similarity(dc.content, :query_text)" in sql

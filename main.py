@@ -7,7 +7,7 @@ import re
 import time
 import uuid
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -23,6 +23,8 @@ from app.core.metrics import metrics_collector
 from app.core.security import api_rate_limiter
 from app.db.session import check_database_health
 from app.rag.routes import router as rag_router
+from app.rag.service import resolve_request_user
+from app.core.security import AuthenticatedUser
 
 logger = logging.getLogger(__name__)
 _SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -174,7 +176,7 @@ def create_app() -> FastAPI:
         )
 
     @application.get("/metrics", tags=["Observability"])
-    def get_metrics() -> dict[str, object]:
+    def get_metrics(_user: AuthenticatedUser = Depends(resolve_request_user)) -> dict[str, object]:
         """Return in-process HTTP and RAG observability metrics."""
         return metrics_collector.snapshot()
 

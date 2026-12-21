@@ -142,7 +142,11 @@ def get_document_detail(
             if tenant is None:
                 raise DocumentNotFoundError("Document not found.")
             doc = session.execute(
-                select(Document).where(Document.id == did, Document.tenant_id == tenant.id)
+                select(Document).where(
+                    Document.id == did,
+                    Document.tenant_id == tenant.id,
+                    Document.deleted_at.is_(None),
+                )
             ).scalar_one_or_none()
             if doc is None:
                 raise DocumentNotFoundError("Document not found.")
@@ -210,6 +214,7 @@ def get_document_detail(
 
 @router.get("/jobs", summary="List ingestion job statuses for current tenant")
 def list_ingestion_jobs(user: AuthenticatedUser = Depends(resolve_request_user)) -> dict[str, object]:
+    _require_admin_if_auth_enabled(user, _ADMIN_ONLY_ROLES)
     if not settings.database_url:
         return {"items": []}
     SessionLocal = get_session_factory()

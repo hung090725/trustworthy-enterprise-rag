@@ -259,6 +259,7 @@ def build_pgvector_hybrid_sql() -> str:
         JOIN documents d ON d.id = dc.document_id
         WHERE dc.tenant_id = :tenant_id
           AND d.tenant_id = :tenant_id
+          AND d.deleted_at IS NULL
           AND dc.embedding IS NOT NULL
           AND d.id = ANY(:allowed_document_ids)
           AND (CAST(:classification_filter AS text) IS NULL OR d.classification = CAST(:classification_filter AS text))
@@ -276,12 +277,12 @@ def build_pgvector_hybrid_sql() -> str:
             dc.start_position,
             dc.end_position,
             GREATEST(
-                ts_rank_cd(to_tsvector('simple', dc.content), plainto_tsquery('simple', :query_text)),
+                ts_rank_cd(to_tsvector('simple', coalesce(dc.content, '')), plainto_tsquery('simple', :query_text)),
                 similarity(dc.content, :query_text)
             ) AS lexical_score,
             ROW_NUMBER() OVER (
                 ORDER BY GREATEST(
-                    ts_rank_cd(to_tsvector('simple', dc.content), plainto_tsquery('simple', :query_text)),
+                    ts_rank_cd(to_tsvector('simple', coalesce(dc.content, '')), plainto_tsquery('simple', :query_text)),
                     similarity(dc.content, :query_text)
                 ) DESC
             ) AS l_rank
@@ -289,11 +290,12 @@ def build_pgvector_hybrid_sql() -> str:
         JOIN documents d ON d.id = dc.document_id
         WHERE dc.tenant_id = :tenant_id
           AND d.tenant_id = :tenant_id
+          AND d.deleted_at IS NULL
           AND d.id = ANY(:allowed_document_ids)
           AND (CAST(:classification_filter AS text) IS NULL OR d.classification = CAST(:classification_filter AS text))
           AND (CAST(:department_filter AS text) IS NULL OR d.department = CAST(:department_filter AS text))
           AND (
-              to_tsvector('simple', dc.content) @@ plainto_tsquery('simple', :query_text)
+              to_tsvector('simple', coalesce(dc.content, '')) @@ plainto_tsquery('simple', :query_text)
               OR similarity(dc.content, :query_text) > 0
           )
         ORDER BY lexical_score DESC

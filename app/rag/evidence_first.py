@@ -172,7 +172,7 @@ def detect_evidence_contradictions(verified_claims: Sequence[CitationVerificatio
                 for c in verified_claims
                 if neg_term in c.statement.lower()
             }
-            if pos_sources and neg_sources and (pos_sources | neg_sources):
+            if pos_sources and neg_sources and len(pos_sources | neg_sources) > 1:
                 conflicts.append(
                     f"'{pos_term}' ({', '.join(sorted(pos_sources))}) vs '{neg_term}' ({', '.join(sorted(neg_sources))})"
                 )
@@ -315,6 +315,23 @@ def verify_claims_against_evidence(
             )
             continue
 
+        clean_quote = claim.quote.strip()
+        if len(clean_quote) < 3 or not any(ch.isalnum() for ch in clean_quote):
+            rejected.append(
+                CitationVerification(
+                    statement=claim.statement,
+                    evidence_id=claim.evidence_id,
+                    quote=claim.quote,
+                    verified=False,
+                    reason="quote_too_short_or_non_substantive",
+                    document_id=source_chunk.document_id,
+                    document_version_id=source_chunk.document_version_id,
+                    source_file=source_chunk.source_file,
+                    chunk_index=source_chunk.chunk_index,
+                )
+            )
+            continue
+
         span = _find_quote_span(source_chunk.content, claim.quote)
         if span is None:
             rejected.append(
@@ -331,6 +348,26 @@ def verify_claims_against_evidence(
                 )
             )
             continue
+
+        # Reject fabricated numeric claims whose numbers do not appear in the source chunk
+        stmt_numbers = {num.replace(",", ".") for num, _u in _NUMERIC_CLAIM_RE.findall(claim.statement)}
+        if stmt_numbers:
+            norm_chunk = source_chunk.content.replace(",", ".")
+            if any(num not in norm_chunk for num in stmt_numbers):
+                rejected.append(
+                    CitationVerification(
+                        statement=claim.statement,
+                        evidence_id=claim.evidence_id,
+                        quote=claim.quote,
+                        verified=False,
+                        reason="unsupported_numeric_claim",
+                        document_id=source_chunk.document_id,
+                        document_version_id=source_chunk.document_version_id,
+                        source_file=source_chunk.source_file,
+                        chunk_index=source_chunk.chunk_index,
+                    )
+                )
+                continue
 
         local_start, local_end = span
         abs_start = source_chunk.start_position + local_start

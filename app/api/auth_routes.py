@@ -111,8 +111,43 @@ def login_endpoint(payload: LoginRequest, request: Request) -> TokenPairResponse
 
 @router.post("/refresh", response_model=TokenPairResponse, summary="Rotate refresh token and issue new JWT pair")
 def refresh_endpoint(payload: RefreshRequest) -> TokenPairResponse:
-    """Revoke old refresh token and return a newly rotated (access, refresh) token pair."""
+    """Revoke old refresh token, verify user is still active in DB, and return rotated JWT pair."""
+    import uuid as _uuid
+
     access, refresh, user = rotate_refresh_token(payload.refresh_token)
+    if settings.database_url:
+        try:
+            uid = _uuid.UUID(user.user_id)
+        except ValueError:
+            uid = None
+        if uid is not None:
+            SessionLocal = get_session_factory()
+            with SessionLocal() as session:
+                user_row = session.execute(
+                    select(User).where(User.id == uid, User.deleted_at.is_(None))
+                ).scalar_one_or_none()
+                if user_row is None or not user_row.is_active:
+                    revoke_token(access, expected_type="access")
+                    revoke_token(refresh, expected_type="refresh")
+                    raise AuthenticationError("User account is inactive or no longer exists.")
+                if user_row.role != user.role or user_row.department != user.department:
+                    revoke_token(access, expected_type="access")
+                    revoke_token(refresh, expected_type="refresh")
+                    access = create_access_token(
+                        user_id=str(user_row.id),
+                        tenant_id=str(user_row.tenant_id),
+                        role=user_row.role,
+                        department=user_row.department,
+                        email=user_row.email,
+                    )
+                    refresh = create_refresh_token(
+                        user_id=str(user_row.id),
+                        tenant_id=str(user_row.tenant_id),
+                        role=user_row.role,
+                        department=user_row.department,
+                        email=user_row.email,
+                    )
+                    user = decode_access_token(access)
     session_registry.register(decode_access_token(access))
     return TokenPairResponse(
         access_token=access,

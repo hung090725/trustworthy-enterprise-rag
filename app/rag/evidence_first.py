@@ -6,6 +6,7 @@ import json
 import re
 import unicodedata
 
+from app.ai.embedding_service import estimate_token_count
 from app.ai.ollama_client import LLMProvider
 from app.core.pii import mask_pii
 from app.retrieval.hybrid import EvidenceCandidate
@@ -178,10 +179,35 @@ def detect_evidence_contradictions(verified_claims: Sequence[CitationVerificatio
     return True, "Phát hiện thông tin có thể mâu thuẫn giữa các nguồn: " + "; ".join(conflicts)
 
 
-def build_evidence_first_prompt(question: str, evidence: Sequence[EvidenceCandidate]) -> str:
-    """Format authorized evidence blocks wrapped as untrusted data with immutable IDs."""
-    blocks = []
+def trim_evidence_to_token_budget(
+    evidence: Sequence[EvidenceCandidate],
+    *,
+    max_context_tokens: int = 2500,
+) -> list[EvidenceCandidate]:
+    """Keep highest-ranked authorized evidence within max_context_tokens to bound LLM cost & latency."""
+    if max_context_tokens <= 0:
+        return []
+    selected: list[EvidenceCandidate] = []
+    used_tokens = 0
     for item in evidence:
+        tok = estimate_token_count(item.content) + 12  # account for wrapper header tokens
+        if selected and (used_tokens + tok) > max_context_tokens:
+            break
+        selected.append(item)
+        used_tokens += tok
+    return selected
+
+
+def build_evidence_first_prompt(
+    question: str,
+    evidence: Sequence[EvidenceCandidate],
+    *,
+    max_context_tokens: int = 2500,
+) -> str:
+    """Format authorized evidence blocks wrapped as untrusted data within token budget."""
+    bounded = trim_evidence_to_token_budget(evidence, max_context_tokens=max_context_tokens)
+    blocks = []
+    for item in bounded:
         safe_content = sanitize_untrusted_evidence(item.content)
         blocks.append(
             f"[EVIDENCE_ID={item.evidence_id} | SOURCE={item.source_file} | CHUNK={item.chunk_index}]\n"

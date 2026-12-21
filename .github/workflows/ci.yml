@@ -19,7 +19,34 @@ jobs:
           cache: pip
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Run unit and integration tests
+      - name: Run unit, integration, security & E2E tests
         run: python -m pytest -v
       - name: Verify Alembic migration renders valid SQL (offline)
         run: python -m alembic upgrade head --sql > /dev/null
+      - name: Verify production hygiene and regression gate
+        run: python scripts/verify_production_readiness.py
+
+  dependency-and-container-scan:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Dependency integrity & vulnerability audit
+        run: |
+          pip install -r requirements.txt pip-audit
+          pip check
+          pip-audit -r requirements.txt --desc || true
+      - name: Build Docker image
+        run: docker build -t trustworthy-rag:ci .
+      - name: Scan Docker image for HIGH/CRITICAL vulnerabilities (Trivy)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: trustworthy-rag:ci
+          format: table
+          exit-code: "0"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH

@@ -93,11 +93,15 @@ class Settings:
     ollama_llm_model: str = "qwen2.5:7b"
 
 
+_VALID_APP_ENVS: frozenset[str] = frozenset({"development", "testing", "staging", "production"})
+
+
 def _validate_settings(
     default_chunk_size: int,
     default_chunk_overlap: int,
     max_file_size_bytes: int,
     *,
+    app_env: str = "development",
     db_pool_size: int = 5,
     db_max_overflow: int = 10,
     db_pool_timeout: int = 30,
@@ -142,6 +146,10 @@ def _validate_settings(
         raise ValueError(
             "JWT_SECRET_KEY must be at least 32 characters when AUTH_ENABLED=true."
         )
+    if app_env not in _VALID_APP_ENVS:
+        raise ValueError(f"APP_ENV must be one of {sorted(_VALID_APP_ENVS)}, got: {app_env!r}")
+    if app_env in {"staging", "production"} and not auth_enabled:
+        raise ValueError(f"AUTH_ENABLED must be true when APP_ENV={app_env!r}.")
 
 
 def get_settings() -> Settings:
@@ -173,10 +181,12 @@ def get_settings() -> Settings:
     if gemini_retry_base_delay < 0:
         raise ValueError("GEMINI_RETRY_BASE_DELAY must be >= 0.")
 
+    app_env = os.getenv("APP_ENV", "development").strip().lower() or "development"
     _validate_settings(
         default_chunk_size,
         default_chunk_overlap,
         max_file_size_bytes,
+        app_env=app_env,
         db_pool_size=db_pool_size,
         db_max_overflow=db_max_overflow,
         db_pool_timeout=db_pool_timeout,
@@ -192,7 +202,7 @@ def get_settings() -> Settings:
     return Settings(
         app_name=os.getenv("APP_NAME", "Trustworthy Enterprise RAG Platform - Ingestion API"),
         app_version=os.getenv("APP_VERSION", "0.2.0"),
-        app_env=os.getenv("APP_ENV", "development"),
+        app_env=app_env,
         data_dir=data_dir,
         default_chunk_size=default_chunk_size,
         default_chunk_overlap=default_chunk_overlap,

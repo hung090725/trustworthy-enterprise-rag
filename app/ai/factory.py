@@ -1,5 +1,6 @@
 """Provider factory switching between Gemini Free API and local Ollama via .env."""
 
+from app.ai.embedding_service import EmbeddingService
 from app.ai.gemini_client import GeminiClient
 from app.ai.ollama_client import EmbeddingProvider, LLMProvider, OllamaClient
 from app.core.config import Settings, settings
@@ -25,6 +26,31 @@ def create_embedding_provider(cfg: Settings | None = None) -> EmbeddingProvider:
             expected_dimension=active.embedding_dimension,
         )
     raise ValueError(f"Unsupported AI_PROVIDER: {active.ai_provider!r}")
+
+
+def create_embedding_service(
+    cfg: Settings | None = None,
+    *,
+    batch_size: int = 32,
+    cache_max_entries: int = 2048,
+    max_calls_per_minute: int = 60,
+    model_version: str = "v1",
+) -> EmbeddingService:
+    """Instantiate a batching, cached, rate-limited EmbeddingService for the active provider."""
+    active = cfg or settings
+    provider = create_embedding_provider(active)
+    model_name = (
+        active.gemini_embedding_model if active.ai_provider == "gemini" else active.ollama_embedding_model
+    )
+    return EmbeddingService(
+        provider=provider,
+        model_name=model_name,
+        model_version=model_version,
+        expected_dimension=active.embedding_dimension,
+        batch_size=batch_size,
+        cache_max_entries=cache_max_entries,
+        max_calls_per_minute=max_calls_per_minute,
+    )
 
 
 def create_llm_provider(cfg: Settings | None = None) -> LLMProvider:

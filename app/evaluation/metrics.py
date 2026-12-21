@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
 
 from app.core.security import AuthenticatedUser
@@ -51,6 +52,44 @@ class EvaluationReport:
     case_results: tuple[CaseEvaluationResult, ...]
 
 
+def precision_at_k(
+    retrieved_files: Sequence[str],
+    expected_files: Sequence[str],
+    k: int,
+) -> float:
+    """Compute Precision@K over the top-K retrieved chunks."""
+    if k <= 0:
+        raise ValueError("k must be > 0.")
+    top_slice = list(retrieved_files[:k])
+    if not top_slice:
+        return 0.0
+    expected = set(expected_files)
+    relevant_hits = sum(1 for item in top_slice if item in expected)
+    return relevant_hits / len(top_slice)
+
+
+def ndcg_at_k(
+    retrieved_files: Sequence[str],
+    expected_files: Sequence[str],
+    k: int,
+) -> float:
+    """Compute binary-relevance NDCG@K over the top-K retrieved positions."""
+    if k <= 0:
+        raise ValueError("k must be > 0.")
+    expected = set(expected_files)
+    if not expected:
+        return 0.0
+
+    dcg = 0.0
+    seen_expected: set[str] = set()
+    for idx, src in enumerate(retrieved_files[:k], start=1):
+        if src in expected and src not in seen_expected:
+            seen_expected.add(src)
+            dcg += 1.0 / math.log2(idx + 1)
+
+    ideal_hits = max(1, min(k, len(expected)))
+    idcg = sum(1.0 / math.log2(idx + 1) for idx in range(1, ideal_hits + 1))
+    return (dcg / idcg) if idcg > 0 else 0.0
 def recall_at_k(
     retrieved_files: Sequence[str],
     expected_files: Sequence[str],

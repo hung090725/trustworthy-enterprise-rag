@@ -1,6 +1,7 @@
 """Local Ollama HTTP client for embeddings and grounded text generation."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+import time
 from typing import Protocol
 
 import httpx
@@ -48,29 +49,53 @@ class OllamaClient:
         llm_model: str | None = None,
         expected_dimension: int | None = None,
         timeout_seconds: float = 30.0,
+        max_retries: int = 2,
+        retry_base_delay: float = 0.5,
         http_client: httpx.Client | None = None,
+        sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self.base_url = (base_url or settings.ollama_base_url).rstrip("/")
         self.embedding_model = embedding_model or settings.ollama_embedding_model
         self.llm_model = llm_model or settings.ollama_llm_model
         self.expected_dimension = expected_dimension if expected_dimension is not None else settings.embedding_dimension
         self.timeout_seconds = timeout_seconds
+        self.max_retries = max_retries
+        self.retry_base_delay = retry_base_delay
         self._external_client = http_client
+        self._sleep_fn = sleep_fn
 
     def _post_json(self, path: str, payload: dict[str, object]) -> dict[str, object]:
         url = f"{self.base_url}{path}"
-        try:
-            if self._external_client is not None:
-                response = self._external_client.post(url, json=payload, timeout=self.timeout_seconds)
-            else:
-                with httpx.Client(timeout=self.timeout_seconds, trust_env=False) as client:
-                    response = client.post(url, json=payload)
-            response.raise_for_status()
-            data = response.json()
-        except httpx.HTTPError as exc:
-            raise OllamaClientError(f"Ollama request to {path} failed ({type(exc).__name__}).") from exc
-        except ValueError as exc:
-            raise OllamaClientError(f"Ollama returned invalid JSON from {path}.") from exc
+        attempt = 0
+        while True:
+            try:
+                if self._external_client is not None:
+                    response = self._external_client.post(url, json=payload, timeout=self.timeout_seconds)
+                else:
+                    with httpx.Client(timeout=self.timeout_seconds, trust_env=False) as client:
+                        response = client.post(url, json=payload)
+                response.raise_for_status()
+                data = response.json()
+                break
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code if exc.response is not None else 0
+                if status in {429, 500, 502, 503, 504} and attempt < self.max_retries:
+                    delay = self.retry_base_delay * (2**attempt)
+                    attempt += 1
+                    if delay > 0:
+                        self._sleep_fn(delay)
+                    continue
+                raise OllamaClientError(f"Ollama request to {path} failed (HTTPStatusError).") from exc
+            except httpx.HTTPError as exc:
+                if attempt < self.max_retries:
+                    delay = self.retry_base_delay * (2**attempt)
+                    attempt += 1
+                    if delay > 0:
+                        self._sleep_fn(delay)
+                    continue
+                raise OllamaClientError(f"Ollama request to {path} failed ({type(exc).__name__}).") from exc
+            except ValueError as exc:
+                raise OllamaClientError(f"Ollama returned invalid JSON from {path}.") from exc
 
         if not isinstance(data, dict):
             raise OllamaClientError(f"Ollama returned unexpected response type from {path}.")

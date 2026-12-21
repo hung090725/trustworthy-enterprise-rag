@@ -296,8 +296,10 @@ class DocumentRepository:
         top_k: int = 5,
         candidate_limit: int = 20,
         rrf_k: int = 60,
+        classification_filter: str | None = None,
+        department_filter: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Execute tenant-scoped pgvector + pg_trgm RRF SQL on PostgreSQL."""
+        """Execute tenant-scoped pgvector + FTS + pg_trgm RRF SQL on PostgreSQL."""
         tid = _to_uuid(user.tenant_id)
         allowed_ids = self.list_authorized_document_ids(user)
         if not allowed_ids:
@@ -316,6 +318,8 @@ class DocumentRepository:
                     "candidate_limit": candidate_limit,
                     "rrf_k": rrf_k,
                     "top_k": top_k,
+                    "classification_filter": classification_filter,
+                    "department_filter": department_filter,
                 },
             )
             .mappings()

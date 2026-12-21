@@ -76,8 +76,16 @@ class RetrievedEvidence:
     rank: int
 
 
-def _tokenize_vi(text: str) -> set[str]:
-    normalized = unicodedata.normalize("NFC", text).lower()
+def strip_vietnamese_accents(text: str) -> str:
+    """Fold Vietnamese diacritics (including đ/Đ) to ASCII-friendly lowercase for accent-tolerant search."""
+    replaced = text.replace("đ", "d").replace("Đ", "D")
+    nfd = unicodedata.normalize("NFD", replaced)
+    stripped = "".join(ch for ch in nfd if unicodedata.category(ch) != "Mn")
+    return unicodedata.normalize("NFC", stripped).lower()
+
+
+def _tokenize_vi(text: str, *, fold_accents: bool = False) -> set[str]:
+    normalized = strip_vietnamese_accents(text) if fold_accents else unicodedata.normalize("NFC", text).lower()
     return {
         tok
         for tok in _TOKEN_RE.findall(normalized)
@@ -101,14 +109,23 @@ def cosine_similarity(vec_a: Sequence[float], vec_b: Sequence[float]) -> float:
 
 
 def lexical_overlap_score(query: str, content: str) -> float:
-    """Compute normalized token overlap score in [0.0, 1.0] (Vietnamese NFC aware)."""
-    query_tokens = _tokenize_vi(query)
-    if not query_tokens:
+    """Compute normalized token overlap score in [0.0, 1.0] (exact Vietnamese NFC + accent-folded fallback)."""
+    exact_q = _tokenize_vi(query, fold_accents=False)
+    folded_q = _tokenize_vi(query, fold_accents=True)
+    if not exact_q and not folded_q:
         return 0.0
-    content_tokens = _tokenize_vi(content)
-    if not content_tokens:
+
+    exact_c = _tokenize_vi(content, fold_accents=False)
+    folded_c = _tokenize_vi(content, fold_accents=True)
+    if not exact_c and not folded_c:
         return 0.0
-    return len(query_tokens & content_tokens) / len(query_tokens)
+
+    exact_score = (len(exact_q & exact_c) / len(exact_q)) if exact_q else 0.0
+    # Only apply full accent-folding boost when the query itself is unaccented (exact_q == folded_q).
+    if exact_q == folded_q:
+        folded_score = (len(folded_q & folded_c) / len(folded_q)) if folded_q else 0.0
+        return max(exact_score, round(folded_score * 0.85, 6))
+    return exact_score
 
 
 def fuse_rankings_rrf(
@@ -139,14 +156,21 @@ def retrieve_authorized_hybrid(
     min_lexical_score: float = 0.0,
     min_vector_score: float = 0.0,
     rrf_k: int = 60,
+    classification_filter: str | None = None,
+    department_filter: str | None = None,
+    source_file_filter: str | None = None,
 ) -> list[RetrievedEvidence]:
-    """Filter strictly by tenant/RBAC BEFORE scoring and fuse vector + lexical ranks."""
+    """Filter strictly by tenant/RBAC + metadata BEFORE scoring and fuse vector + lexical ranks."""
     if top_k <= 0:
         raise ValueError("top_k must be > 0.")
     if not query.strip():
         return []
 
-    # Security rule: enforce tenant isolation and RBAC BEFORE any scoring or top-k selection.
+    norm_cls = classification_filter.strip().lower() if classification_filter else None
+    norm_dept = department_filter.strip().lower() if department_filter else None
+    norm_src = source_file_filter.strip() if source_file_filter else None
+
+    # Security rule: enforce tenant isolation, RBAC, and metadata filters BEFORE any scoring or top-k selection.
     authorized = [
         item
         for item in candidates
@@ -158,6 +182,9 @@ def retrieve_authorized_hybrid(
             grants=item.grants,
             required_permission="read",
         )
+        and (norm_cls is None or item.classification.lower() == norm_cls)
+        and (norm_dept is None or (item.department or "").lower() == norm_dept)
+        and (norm_src is None or item.source_file == norm_src)
     ]
     if not authorized:
         return []
@@ -214,7 +241,7 @@ def retrieve_authorized_hybrid(
 
 
 def build_pgvector_hybrid_sql() -> str:
-    """Return parameterized PostgreSQL + pgvector + pg_trgm hybrid search SQL (tenant-scoped)."""
+    """Return parameterized PostgreSQL + pgvector + FTS (tsvector/GIN) + pg_trgm hybrid search SQL."""
     return """
     WITH vector_hits AS (
         SELECT
@@ -233,10 +260,12 @@ def build_pgvector_hybrid_sql() -> str:
           AND d.tenant_id = :tenant_id
           AND dc.embedding IS NOT NULL
           AND d.id = ANY(:allowed_document_ids)
+          AND (:classification_filter IS NULL OR d.classification = :classification_filter)
+          AND (:department_filter IS NULL OR d.department = :department_filter)
         ORDER BY dc.embedding <=> :query_embedding ASC
         LIMIT :candidate_limit
     ),
-    lexical_hits AS (
+    fts_hits AS (
         SELECT
             dc.id AS chunk_id,
             dc.document_id,
@@ -245,15 +274,28 @@ def build_pgvector_hybrid_sql() -> str:
             dc.content,
             dc.start_position,
             dc.end_position,
-            similarity(dc.content, :query_text) AS lexical_score,
-            ROW_NUMBER() OVER (ORDER BY similarity(dc.content, :query_text) DESC) AS l_rank
+            GREATEST(
+                ts_rank_cd(to_tsvector('simple', dc.content), plainto_tsquery('simple', :query_text)),
+                similarity(dc.content, :query_text)
+            ) AS lexical_score,
+            ROW_NUMBER() OVER (
+                ORDER BY GREATEST(
+                    ts_rank_cd(to_tsvector('simple', dc.content), plainto_tsquery('simple', :query_text)),
+                    similarity(dc.content, :query_text)
+                ) DESC
+            ) AS l_rank
         FROM document_chunks dc
         JOIN documents d ON d.id = dc.document_id
         WHERE dc.tenant_id = :tenant_id
           AND d.tenant_id = :tenant_id
           AND d.id = ANY(:allowed_document_ids)
-          AND similarity(dc.content, :query_text) > 0
-        ORDER BY similarity(dc.content, :query_text) DESC
+          AND (:classification_filter IS NULL OR d.classification = :classification_filter)
+          AND (:department_filter IS NULL OR d.department = :department_filter)
+          AND (
+              to_tsvector('simple', dc.content) @@ plainto_tsquery('simple', :query_text)
+              OR similarity(dc.content, :query_text) > 0
+          )
+        ORDER BY lexical_score DESC
         LIMIT :candidate_limit
     )
     SELECT
@@ -269,7 +311,7 @@ def build_pgvector_hybrid_sql() -> str:
         COALESCE(1.0 / (:rrf_k + v.v_rank), 0.0)
           + COALESCE(1.0 / (:rrf_k + l.l_rank), 0.0) AS rrf_score
     FROM vector_hits v
-    FULL OUTER JOIN lexical_hits l ON v.chunk_id = l.chunk_id
+    FULL OUTER JOIN fts_hits l ON v.chunk_id = l.chunk_id
     ORDER BY rrf_score DESC
     LIMIT :top_k;
     """.strip()

@@ -56,7 +56,7 @@ class AuthenticatedUser:
 
 
 class TokenRevocationStore:
-    """Thread-safe in-memory store tracking revoked JWT IDs (jti) until expiration."""
+    """Thread-safe store tracking revoked JWT IDs (jti) in memory + PostgreSQL when configured."""
 
     def __init__(self) -> None:
         self._revoked: dict[str, int] = {}
@@ -70,6 +70,7 @@ class TokenRevocationStore:
         with self._lock:
             self._prune_unlocked(now)
             self._revoked[jti] = ttl_exp
+        self._persist_revocation(jti, ttl_exp)
 
     def is_revoked(self, jti: str | None) -> bool:
         if not jti:
@@ -77,7 +78,13 @@ class TokenRevocationStore:
         now = int(time.time())
         with self._lock:
             self._prune_unlocked(now)
-            return jti in self._revoked
+            if jti in self._revoked:
+                return True
+        if self._check_db_revoked(jti, now):
+            with self._lock:
+                self._revoked[jti] = now + 3600
+            return True
+        return False
 
     def clear(self) -> None:
         with self._lock:
@@ -87,6 +94,45 @@ class TokenRevocationStore:
         expired = [key for key, exp in self._revoked.items() if exp <= now]
         for key in expired:
             del self._revoked[key]
+
+    @staticmethod
+    def _persist_revocation(jti: str, expires_at: int) -> None:
+        if not settings.database_url:
+            return
+        try:
+            from sqlalchemy import text
+            from app.db.session import get_session_factory
+
+            SessionLocal = get_session_factory()
+            with SessionLocal() as session:
+                session.execute(
+                    text(
+                        "INSERT INTO revoked_tokens (jti, expires_at) VALUES (:jti, :exp) "
+                        "ON CONFLICT (jti) DO UPDATE SET expires_at = EXCLUDED.expires_at"
+                    ),
+                    {"jti": jti, "exp": expires_at},
+                )
+                session.commit()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _check_db_revoked(jti: str, now: int) -> bool:
+        if not settings.database_url:
+            return False
+        try:
+            from sqlalchemy import text
+            from app.db.session import get_session_factory
+
+            SessionLocal = get_session_factory()
+            with SessionLocal() as session:
+                row = session.execute(
+                    text("SELECT expires_at FROM revoked_tokens WHERE jti = :jti"),
+                    {"jti": jti},
+                ).scalar_one_or_none()
+                return row is not None and int(row) > now
+        except Exception:
+            return False
 
 
 token_revocation_store = TokenRevocationStore()

@@ -1,9 +1,10 @@
 """End-to-end Evaluation & Regression Gate runner for Retrieval, Abstention, and Latency."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 import time
 
+from app.ai.ollama_client import EmbeddingProvider
 from app.core.config import settings
 from app.core.security import AuthenticatedUser
 from app.evaluation.metrics import (
@@ -54,14 +55,18 @@ def run_regression_suite(
     top_k: int = 3,
     min_lexical_score: float = 0.25,
     thresholds: RegressionThresholds = RegressionThresholds(),
+    embedder: EmbeddingProvider | None = None,
 ) -> RegressionSummary:
-    """Execute deterministic retrieval + abstention regression suite on the golden dataset."""
+    """Execute deterministic retrieval + abstention regression suite (lexical or full vector+hybrid)."""
     root = Path(__file__).resolve().parent.parent.parent
     ds_path = dataset_path or (root / "data" / "eval" / "abc_corp_golden_qa.json")
     corpus_dir = data_dir or settings.data_dir
 
     dataset = load_golden_dataset(ds_path)
     candidates = build_mock_corpus_candidates(corpus_dir, tenant_id="tenant-abc-demo")
+    if embedder is not None and candidates:
+        c_vecs = embedder.embed([c.content for c in candidates])
+        candidates = [replace(c, embedding=tuple(vec)) for c, vec in zip(candidates, c_vecs)]
     user = AuthenticatedUser(user_id="eval-runner", tenant_id="tenant-abc-demo", role="viewer", department="it")
 
     recalls: list[float] = []
@@ -73,11 +78,12 @@ def run_regression_suite(
 
     for case in dataset:
         t0 = time.perf_counter()
+        q_vec = embedder.embed([case.question])[0] if embedder is not None else None
         hits = retrieve_authorized_hybrid(
             user=user,
             query=case.question,
             candidates=candidates,
-            query_embedding=None,
+            query_embedding=q_vec,
             top_k=top_k,
             min_lexical_score=min_lexical_score,
         )

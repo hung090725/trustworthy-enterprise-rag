@@ -193,3 +193,66 @@ def test_med02_med03_rate_limit_coverage_and_updated_app_metadata() -> None:
 
     app = create_app()
     assert "Week 1 Module" not in app.description
+
+
+def test_p1_db_revocation_vector_regression_and_entailment_overlap(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sqlalchemy import text
+    from app.core import security as sec_mod
+    from app.db import session as db_session
+    from app.evaluation.regression import run_regression_suite
+
+    # 1. Persistent DB TokenRevocationStore survives in-memory clear()
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
+    SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    with SessionLocal() as session:
+        session.execute(
+            text("CREATE TABLE revoked_tokens (jti VARCHAR(64) PRIMARY KEY, expires_at INTEGER NOT NULL)")
+        )
+        session.commit()
+
+    monkeypatch.setattr(sec_mod, "settings", replace(settings, database_url="sqlite+pysqlite:///:memory:"))
+    monkeypatch.setattr(db_session, "get_session_factory", lambda: SessionLocal)
+
+    store = sec_mod.TokenRevocationStore()
+    store.revoke("jti-persist-1")
+    store.clear()  # Simulate process restart
+    assert store.is_revoked("jti-persist-1") is True
+    engine.dispose()
+
+    # 2. Regression suite accepts an EmbeddingProvider for Hybrid Vector + Lexical evaluation
+    class _StubEmbedder:
+        def embed(self, texts):
+            vecs = []
+            for t in texts:
+                v = [0.0] * 32
+                for tok in t.lower().split():
+                    v[sum(ord(c) for c in tok) % 32] += 1.0
+                vecs.append(v)
+            return vecs
+
+    summary = run_regression_suite(embedder=_StubEmbedder())
+    assert summary.total_cases == 10
+    assert summary.mean_recall_at_k >= 0.70
+
+    # 3. Unrelated statement piggybacking on a valid quote is rejected
+    cand = EvidenceCandidate(
+        evidence_id="e1",
+        tenant_id="t1",
+        document_id="d1",
+        source_file="policy.txt",
+        chunk_index=0,
+        content="Nhân viên chính thức được nghỉ 12 ngày phép năm.",
+        start_position=0,
+        end_position=48,
+    )
+    verified, rejected = verify_claims_against_evidence(
+        [ClaimDraft(statement="XYZABC hoàn toàn không liên quan.", evidence_id="e1", quote="nghỉ 12 ngày phép")],
+        [cand],
+    )
+    assert verified == []
+    assert rejected[0].reason == "statement_unrelated_to_source_chunk"

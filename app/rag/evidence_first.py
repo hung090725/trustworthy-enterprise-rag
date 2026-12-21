@@ -316,7 +316,7 @@ def verify_claims_against_evidence(
             continue
 
         clean_quote = claim.quote.strip()
-        if len(clean_quote) < 3 or not any(ch.isalnum() for ch in clean_quote):
+        if (len(clean_quote) < 10 and len(clean_quote.split()) < 3) or not any(ch.isalnum() for ch in clean_quote):
             rejected.append(
                 CitationVerification(
                     statement=claim.statement,
@@ -341,6 +341,25 @@ def verify_claims_against_evidence(
                     quote=claim.quote,
                     verified=False,
                     reason="quote_not_found_in_source_chunk",
+                    document_id=source_chunk.document_id,
+                    document_version_id=source_chunk.document_version_id,
+                    source_file=source_chunk.source_file,
+                    chunk_index=source_chunk.chunk_index,
+                )
+            )
+            continue
+
+        # Check lexical entailment overlap between statement and source chunk
+        stmt_tokens = {t for t in re.findall(r"\w+", _normalize_for_match(claim.statement).lower()) if len(t) >= 3}
+        chunk_tokens = {t for t in re.findall(r"\w+", _normalize_for_match(source_chunk.content).lower()) if len(t) >= 3}
+        if stmt_tokens and not (stmt_tokens & chunk_tokens):
+            rejected.append(
+                CitationVerification(
+                    statement=claim.statement,
+                    evidence_id=claim.evidence_id,
+                    quote=claim.quote,
+                    verified=False,
+                    reason="statement_unrelated_to_source_chunk",
                     document_id=source_chunk.document_id,
                     document_version_id=source_chunk.document_version_id,
                     source_file=source_chunk.source_file,

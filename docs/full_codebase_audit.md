@@ -1,7 +1,7 @@
 # Báo cáo Kiểm toán Codebase Hiện Hành (Synchronized Audit)
 
 > **Dự án:** Trustworthy Enterprise AI Knowledge Intelligence Platform  
-> **Trạng thái kiểm chứng:** `python -m pytest -q` → **`181 passed`** · **Alembic `0006_rag_app_user_nobypassrls` (head)** trên Neon PostgreSQL  
+> **Trạng thái kiểm chứng:** `python -m pytest -q` → **`202 passed`** · **Alembic `0006_rag_app_user_nobypassrls` (head)** trên Neon PostgreSQL  
 > **Phạm vi:** Phản ánh đúng mã nguồn hiện hành trên nhánh `main` (tách biệt hoàn toàn với hồ sơ lịch sử Tuần 1–2 tại `reports/week_01/`, `reports/week_02/`).
 
 ---
@@ -25,4 +25,4 @@
 | **Retrieval** | `DONE` | Hybrid RRF (`pgvector` Cosine + PostgreSQL FTS `tsvector` + `pg_trgm` + tiếng Việt không dấu `strip_vietnamese_accents`), metadata filtering, `LexicalPhraseReranker`, pre-filter RBAC & tenant | Đã benchmark song ngữ thực tế |
 | **RAG & Citation** | `DONE` | Evidence-first Answering (`evidence_first.py`), `<untrusted_document_evidence>`, Direct/Indirect PI guard, exact quote span verification, numeric + semantic contradiction detection, PII/secret output redaction, token budget trimming | Đã chạy Live E2E trên Neon + Gemini (`verified`, `1.0`) |
 | **Security** | `DONE` | `scrypt`, Access/Refresh JWT rotation, `TokenRevocationStore`, `SessionRegistry`, `PasswordResetStore`, `LoginProtectionGuard`, `mask_pii()`, `validate_external_url()` (SSRF), CI blocking (`pip-audit` + Trivy `exit-code: "1"`) | Store session/revocation/rate-limit hiện lưu RAM tiến trình |
-| **Evaluation & QA** | `DONE` | 29 chỉ số (`engine.py`), 8 nhóm dataset (`enterprise_eval_dataset.json`), Dashboard history & degradation detection (`dashboard.py`), **181/181 Pytest PASS**, Load test (`run_load_test.py`) | Xem chi tiết tại `docs/Known_Limitations.md` |
+| **Evaluation & QA** | `DONE` | 29 chỉ số (`engine.py`), 8 nhóm dataset (`enterprise_eval_dataset.json`), Dashboard history & degradation detection (`dashboard.py`), **202/202 Pytest PASS**, Load test (`run_load_test.py`) | Xem chi tiết tại `docs/Known_Limitations.md` |

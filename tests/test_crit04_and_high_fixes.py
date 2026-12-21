@@ -174,3 +174,22 @@ def test_high06_rejects_short_quote_fabricated_number_and_single_doc_false_contr
     c2 = CitationVerification(statement="Hành vi B không được phép.", evidence_id="e2", quote="không được phép", verified=True, reason="ok", source_file="same.txt")
     has_conflict, _ = detect_evidence_contradictions([c1, c2])
     assert has_conflict is False
+
+
+def test_med02_med03_rate_limit_coverage_and_updated_app_metadata() -> None:
+    from main import _RATE_LIMITED_PATHS
+
+    for path in (
+        "/api/v1/rag/ask",
+        "/api/v1/ingestion/upload",
+        "/api/v1/ingestion/file",
+        "/api/v1/ingestion/text",
+        "/api/v1/auth/login",
+        "/api/v1/auth/refresh",
+        "/api/v1/auth/password-reset/request",
+        "/api/v1/auth/password-reset/confirm",
+    ):
+        assert path in _RATE_LIMITED_PATHS
+
+    app = create_app()
+    assert "Week 1 Module" not in app.description

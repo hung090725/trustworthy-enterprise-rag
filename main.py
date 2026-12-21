@@ -31,14 +31,28 @@ _SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _MAX_GLOBAL_REQUEST_BYTES = 10 * 1024 * 1024  # 10 MB hard ceiling
 
 
+_RATE_LIMITED_PATHS: frozenset[str] = frozenset(
+    {
+        "/api/v1/rag/ask",
+        "/api/v1/ingestion/upload",
+        "/api/v1/ingestion/file",
+        "/api/v1/ingestion/text",
+        "/api/v1/auth/login",
+        "/api/v1/auth/refresh",
+        "/api/v1/auth/password-reset/request",
+        "/api/v1/auth/password-reset/confirm",
+    }
+)
+
+
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application instance."""
     application = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
         description=(
-            "Week 1 Module (Document Ingestion & Chunking) of the "
-            "Trustworthy Enterprise AI Knowledge Intelligence Platform."
+            "Trustworthy Enterprise AI Knowledge Intelligence Platform — "
+            "Evidence-first RAG, Multi-Tenant PostgreSQL RLS, and Quality Evaluation API."
         ),
     )
 
@@ -66,7 +80,7 @@ def create_app() -> FastAPI:
                 ).model_dump(),
             )
 
-        if request.url.path in {"/api/v1/rag/ask", "/api/v1/ingestion/upload", "/api/v1/auth/login"}:
+        if request.url.path in _RATE_LIMITED_PATHS:
             client_ip = request.client.host if request.client else "unknown"
             if not api_rate_limiter.allow(f"{client_ip}:{request.url.path}"):
                 return JSONResponse(

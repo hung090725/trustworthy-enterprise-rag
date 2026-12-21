@@ -629,7 +629,8 @@ def can_access_document(
     ):
         return True
 
-    # 4. Public & internal documents inside the same tenant are readable by authenticated users.
+    # 4. Public & company-wide internal documents inside the same tenant are readable by authenticated users.
+    #    Department-restricted documents must be classified as 'confidential' or 'restricted'.
     if required_permission == "read" and document_classification in {"public", "internal"}:
         return True
 

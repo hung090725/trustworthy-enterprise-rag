@@ -120,10 +120,10 @@ def _fetch_db_candidates(
     *,
     user: AuthenticatedUser,
     tenant_slug: str,
-) -> list[EvidenceCandidate]:
-    """Resolve tenant by slug in PostgreSQL and return strictly RBAC-filtered chunks."""
+) -> tuple[list[EvidenceCandidate], AuthenticatedUser]:
+    """Resolve tenant by slug in PostgreSQL and return strictly RBAC-filtered chunks + DB-scoped user."""
     if not settings.database_url:
-        return []
+        return [], user
 
     target_slug = (
         user.tenant_id
@@ -134,7 +134,7 @@ def _fetch_db_candidates(
     with SessionLocal() as session:
         tenant = session.execute(select(Tenant).where(Tenant.slug == target_slug)).scalar_one_or_none()
         if tenant is None:
-            return []
+            return [], user
         db_user = AuthenticatedUser(
             user_id=user.user_id,
             tenant_id=str(tenant.id),
@@ -142,7 +142,7 @@ def _fetch_db_candidates(
             department=user.department,
             email=user.email,
         )
-        return DocumentRepository(session).fetch_authorized_candidates(db_user)
+        return DocumentRepository(session).fetch_authorized_candidates(db_user), db_user
 
 
 def ask_question(
@@ -163,9 +163,10 @@ def ask_question(
     min_lex = MIN_LEXICAL_SCORE
     min_vec = 0.0
 
+    effective_user = user
     if use_db and settings.database_url:
         data_source = "postgresql_pgvector"
-        active_candidates = _fetch_db_candidates(user=user, tenant_slug=tenant_slug)
+        active_candidates, effective_user = _fetch_db_candidates(user=user, tenant_slug=tenant_slug)
         if active_candidates:
             active_embedder = embedder or get_embedder()
             t_emb = time.perf_counter()
@@ -181,7 +182,7 @@ def ask_question(
             min_vec = 0.45
 
     hits = retrieve_authorized_hybrid(
-        user=user,
+        user=effective_user,
         query=question,
         candidates=active_candidates,
         query_embedding=query_embedding,

@@ -38,14 +38,12 @@ flowchart TD
     S8{"9. Pipeline.process_raw_text():\nKiểm tra config & chặn chuỗi chỉ chứa khoảng trắng\n[app/api/routes.py:150-156 | app/ingestion/pipeline.py:51-64]\n[Đã kiểm chứng]"}
     E400_WS["HTTP 400 EMPTY_DOCUMENT\n(EmptyDocumentError: toàn khoảng trắng)\n[app/core/exceptions.py:26-30 | main.py:24-27]\n[Đã kiểm chứng]"]
 
-    S9["10. Làm sạch văn bản: clean_text()\n(NFC, CR/CRLF -> LF, gom space/tab, giới hạn \\n\\n)\n[app/ingestion/pipeline.py:66 | app/ingestion/cleaner.py:12-32]\n[Đã kiểm chứng]"]
+    S9["10. Làm sạch văn bản clean_text() & kiểm tra rỗng sau clean\n(NFC, CR/CRLF -> LF, gom space/tab; if not cleaned)\n[app/ingestion/pipeline.py:66-68 | app/ingestion/cleaner.py:12-32]\n[Đã kiểm chứng]"]
+    E400_CLEAN["HTTP 400 EMPTY_DOCUMENT\n(EmptyDocumentError: rỗng sau clean)\n[app/core/exceptions.py:26-30 | main.py:24-27]\n[Đã kiểm chứng]"]
 
-    S10{"11. Kiểm tra rỗng sau khi làm sạch\nif not cleaned\n[app/ingestion/pipeline.py:67-68]\n[Đã kiểm chứng]"}
-    E400_CLEAN["HTTP 400 EMPTY_DOCUMENT\n(EmptyDocumentError)\n[app/core/exceptions.py:26-30 | main.py:24-27]\n[Đã kiểm chứng]"]
+    S11["11. Chia đoạn theo ký tự len(text): chunk_text()\n(lùi ranh giới từ) -> trả về list[TextChunk]\n[app/ingestion/pipeline.py:70-75 | app/ingestion/chunker.py:31-136]\n[Đã kiểm chứng]"]
 
-    S11["12. Chia đoạn theo ký tự len(text): chunk_text()\n(lùi ranh giới từ) -> trả về list[TextChunk]\n[app/ingestion/pipeline.py:70-75 | app/ingestion/chunker.py:31-136]\n[Đã kiểm chứng]"]
-
-    S12["13. Đóng gói IngestionResult & chuyển sang IngestResponse\n_to_ingest_response() -> HTTP 200 OK\n[app/ingestion/pipeline.py:77-85 | app/api/routes.py:28-47, 157 | app/api/schemas.py:6-13, 39-48]\n[Đã kiểm chứng]"]
+    S12["12. Đóng gói IngestionResult & chuyển sang IngestResponse\n_to_ingest_response() -> HTTP 200 OK\n[app/ingestion/pipeline.py:77-85 | app/api/routes.py:28-47, 157 | app/api/schemas.py:6-13, 39-48]\n[Đã kiểm chứng]"]
 
     S0 --> S1
     S1 -- "Sai cấu hình / bool" --> E422
@@ -63,9 +61,8 @@ flowchart TD
     S7 -- "Hợp lệ" --> S8
     S8 -- "Chỉ chứa khoảng trắng" --> E400_WS
     S8 -- "Có nội dung" --> S9
-    S9 --> S10
-    S10 -- "Rỗng sau clean" --> E400_CLEAN
-    S10 -- "Hợp lệ" --> S11
+    S9 -- "Rỗng sau clean" --> E400_CLEAN
+    S9 -- "Hợp lệ" --> S11
     S11 --> S12
 ```
 
@@ -74,42 +71,38 @@ flowchart TD
 ## 2. Sơ đồ dạng văn bản ASCII (đọc nhanh)
 
 ```text
-[Client] POST /api/v1/ingestion/upload (file, chunk_size?, chunk_overlap?)
+(1) [Client] POST /api/v1/ingestion/upload (file, chunk_size?, chunk_overlap?)
    │  [app/api/routes.py:106-123 | app/core/config.py:65-66] [Đã kiểm chứng]
    ▼
-(1) validate_chunk_config() [routes.py:124 | chunker.py:19-28] [Đã kiểm chứng]
+(2) validate_chunk_config() [routes.py:124 | chunker.py:19-28] [Đã kiểm chứng]
    ├─(Sai / bool / overlap >= size)──▶ HTTP 422 INVALID_CHUNK_CONFIG [exceptions.py:47-51 | main.py:24-27]
    ▼
-(2) Chuẩn hóa tên file (Path.name) [routes.py:126-128] [Đã kiểm chứng]
+(3) Chuẩn hóa tên file (Path.name) [routes.py:126-128] [Đã kiểm chứng]
    ├─(Tên rỗng)──────────────────────▶ HTTP 400 DOCUMENT_READ_ERROR [exceptions.py:40-44]
    ▼
-(3) Kiểm tra đuôi mở rộng (.txt) [routes.py:130-134 | config.py:68] [Đã kiểm chứng]
+(4) Kiểm tra phần mở rộng (.txt) [routes.py:130-134 | config.py:68] [Đã kiểm chứng]
    ├─(Sai định dạng, vd .pdf)────────▶ HTTP 415 UNSUPPORTED_FORMAT [exceptions.py:33-37]
    ▼
-(4) raw_bytes = await file.read()  <-- LƯU Ý: Nạp toàn bộ vào RAM TRƯỚC [routes.py:136] [Đã kiểm chứng]
+(5) raw_bytes = await file.read()  <-- LƯU Ý: Nạp toàn bộ vào RAM TRƯỚC [routes.py:136] [Đã kiểm chứng]
    ▼
-(5) Kiểm tra rỗng 0 byte [routes.py:137-138] [Đã kiểm chứng]
+(6) Kiểm tra tệp rỗng (0 byte) [routes.py:137-138] [Đã kiểm chứng]
    ├─(len == 0)──────────────────────▶ HTTP 400 EMPTY_DOCUMENT [exceptions.py:26-30]
    ▼
-(6) Kiểm tra dung lượng tối đa (SAU bước đọc RAM) [routes.py:140-143 | config.py:67] [Đã kiểm chứng]
+(7) Kiểm tra giới hạn dung lượng (SAU bước đọc RAM) [routes.py:140-143 | config.py:67] [Đã kiểm chứng]
    ├─(> max_file_size_bytes)─────────▶ HTTP 400 DOCUMENT_READ_ERROR [exceptions.py:40-44]
    ▼
-(7) Giải mã UTF-8-SIG (bóc BOM) [routes.py:145-148] [Đã kiểm chứng]
+(8) Giải mã UTF-8-SIG (bóc BOM) [routes.py:145-148] [Đã kiểm chứng]
    ├─(UnicodeDecodeError)────────────▶ HTTP 400 DOCUMENT_READ_ERROR [exceptions.py:40-44]
    ▼
-(8) IngestionPipeline.process_raw_text(): kiểm tra toàn khoảng trắng [routes.py:150-156 | pipeline.py:51-64] [Đã kiểm chứng]
+(9) IngestionPipeline.process_raw_text(): chặn toàn khoảng trắng [routes.py:150-156 | pipeline.py:51-64] [Đã kiểm chứng]
    ├─(not raw_text.strip())──────────▶ HTTP 400 EMPTY_DOCUMENT [exceptions.py:26-30]
    ▼
-(9) clean_text(): chuẩn hóa NFC, \r\n->\n, gom space/tab, \n{3,}->\n\n [pipeline.py:66 | cleaner.py:12-32] [Đã kiểm chứng]
-   ▼
-(10) Kiểm tra rỗng sau làm sạch [pipeline.py:67-68] [Đã kiểm chứng]
+(10) clean_text() (NFC, gom khoảng trắng) & kiểm tra rỗng sau clean [pipeline.py:66-68 | cleaner.py:12-32] [Đã kiểm chứng]
    ├─(not cleaned)───────────────────▶ HTTP 400 EMPTY_DOCUMENT [exceptions.py:26-30]
    ▼
 (11) chunk_text(): cắt theo len(text), lùi ranh giới từ -> list[TextChunk] [pipeline.py:70-75 | chunker.py:31-136] [Đã kiểm chứng]
    ▼
-(12) Đóng gói IngestionResult [pipeline.py:77-85] -> _to_ingest_response() [routes.py:28-47, 157 | schemas.py:6-13, 39-48]
-   ▼
-[Output] HTTP 200 OK (IngestResponse JSON kèm danh sách ChunkMetadataSchema) [Đã kiểm chứng]
+(12) Đóng gói IngestionResult [pipeline.py:77-85] -> _to_ingest_response() [routes.py:28-47, 157 | schemas.py:6-13, 39-48] -> HTTP 200 OK [Đã kiểm chứng]
 ```
 
 ---

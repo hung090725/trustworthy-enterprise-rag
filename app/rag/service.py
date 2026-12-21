@@ -10,6 +10,7 @@ from app.ai.factory import create_embedding_provider, create_llm_provider
 from app.ai.ollama_client import AIProviderError, EmbeddingProvider, LLMProvider
 from app.core.config import settings
 from app.core.exceptions import AuthorizationError, LLMOutputError, LLMUnavailableError
+from app.core.metrics import metrics_collector
 from app.core.security import VALID_ROLES, AuthenticatedUser, get_optional_user, require_auth
 from app.db.models import Tenant
 from app.db.repository import DocumentRepository
@@ -17,6 +18,7 @@ from app.db.session import get_session_factory
 from app.evaluation.metrics import build_mock_corpus_candidates
 from app.rag.evidence_first import EvidenceFirstResult, answer_with_evidence_verification
 from app.retrieval.hybrid import EvidenceCandidate, RetrievedEvidence, retrieve_authorized_hybrid
+from app.retrieval.reranker import LexicalPhraseReranker
 
 # Demo tenant used when AUTH_ENABLED=false (local learning mode with mock ABC Corporation data only).
 DEMO_TENANT_ID = "tenant-abc-demo"
@@ -178,10 +180,11 @@ def ask_question(
         query=question,
         candidates=active_candidates,
         query_embedding=query_embedding,
-        top_k=top_k,
+        top_k=max(top_k * 2, top_k),
         min_lexical_score=min_lex,
         min_vector_score=min_vec,
     )
+    hits = LexicalPhraseReranker().rerank(question, hits, top_k=top_k)
     evidence = [hit.candidate for hit in hits]
 
     try:
@@ -192,4 +195,5 @@ def ask_question(
         ) from exc
     except (json.JSONDecodeError, ValueError) as exc:
         raise LLMOutputError("LLM returned output that is not valid structured JSON claims.") from exc
+    metrics_collector.record_rag_outcome(result.status)
     return result, hits, data_source

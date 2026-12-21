@@ -3,6 +3,7 @@
 from pathlib import Path
 import logging
 import re
+import time
 import uuid
 
 from fastapi import FastAPI, Request
@@ -13,6 +14,7 @@ from app.api.routes import router as ingestion_router
 from app.api.schemas import ErrorResponse, HealthResponse
 from app.core.config import settings
 from app.core.exceptions import DocumentIngestionError
+from app.core.metrics import metrics_collector
 from app.db.session import check_database_health
 from app.rag.routes import router as rag_router
 
@@ -37,7 +39,11 @@ def create_app() -> FastAPI:
         request_id = incoming_id if _SAFE_REQUEST_ID_RE.match(incoming_id) else str(uuid.uuid4())
         request.state.request_id = request_id
 
+        t0 = time.perf_counter()
         response = await call_next(request)
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        metrics_collector.record_http(response.status_code, latency_ms)
+
         response.headers["X-Request-ID"] = request_id
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
@@ -93,6 +99,11 @@ def create_app() -> FastAPI:
             "database": db_status,
             "auth_enabled": settings.auth_enabled,
         }
+
+    @application.get("/metrics", tags=["Observability"])
+    def get_metrics() -> dict[str, object]:
+        """Return in-process HTTP and RAG observability metrics."""
+        return metrics_collector.snapshot()
 
     @application.get("/", include_in_schema=False)
     def serve_demo_ui() -> FileResponse:

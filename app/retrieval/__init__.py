@@ -9,9 +9,11 @@ from app.retrieval.hybrid import (
     lexical_overlap_score,
     retrieve_authorized_hybrid,
 )
+from app.retrieval.reranker import LexicalPhraseReranker
 
 __all__ = [
     "EvidenceCandidate",
+    "LexicalPhraseReranker",
     "RetrievedEvidence",
     "build_pgvector_hybrid_sql",
     "cosine_similarity",

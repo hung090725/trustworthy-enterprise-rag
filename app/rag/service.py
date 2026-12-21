@@ -3,6 +3,7 @@
 from functools import lru_cache
 import json
 import time
+import uuid
 
 from fastapi import Header
 from sqlalchemy import select
@@ -118,23 +119,36 @@ def resolve_request_user(
     )
 
 
+def _resolve_tenant_row(session, user: AuthenticatedUser, tenant_slug: str) -> Tenant | None:
+    """Resolve Tenant by UUID when user.tenant_id is a real JWT UUID, otherwise by slug."""
+    if user.tenant_id not in {DEMO_TENANT_ID, ""}:
+        try:
+            tid = uuid.UUID(user.tenant_id)
+            row = session.execute(select(Tenant).where(Tenant.id == tid)).scalar_one_or_none()
+            if row is not None:
+                return row
+        except ValueError:
+            pass
+        return session.execute(
+            select(Tenant).where(Tenant.slug == user.tenant_id.strip().lower())
+        ).scalar_one_or_none()
+
+    target_slug = tenant_slug.strip().lower()
+    return session.execute(select(Tenant).where(Tenant.slug == target_slug)).scalar_one_or_none()
+
+
 def _fetch_db_candidates(
     *,
     user: AuthenticatedUser,
     tenant_slug: str,
 ) -> tuple[list[EvidenceCandidate], AuthenticatedUser]:
-    """Resolve tenant by slug in PostgreSQL and return strictly RBAC-filtered chunks + DB-scoped user."""
+    """Resolve tenant by UUID/slug in PostgreSQL and return strictly RBAC-filtered chunks + DB-scoped user."""
     if not settings.database_url:
         return [], user
 
-    target_slug = (
-        user.tenant_id
-        if user.tenant_id not in {DEMO_TENANT_ID, ""}
-        else tenant_slug.strip().lower()
-    )
     SessionLocal = get_session_factory()
     with SessionLocal() as session:
-        tenant = session.execute(select(Tenant).where(Tenant.slug == target_slug)).scalar_one_or_none()
+        tenant = _resolve_tenant_row(session, user, tenant_slug)
         if tenant is None:
             return [], user
         db_user = AuthenticatedUser(
@@ -158,17 +172,12 @@ def _search_db_pgvector_bounded(
     """Push cosine + FTS ranking into PostgreSQL to keep Python RAM O(1) and avoid OOM/Swap."""
     if not settings.database_url:
         return None
-    target_slug = (
-        user.tenant_id
-        if user.tenant_id not in {DEMO_TENANT_ID, ""}
-        else tenant_slug.strip().lower()
-    )
     SessionLocal = get_session_factory()
     with SessionLocal() as session:
         bind = session.get_bind()
         if bind is None or bind.dialect.name != "postgresql":
             return None
-        tenant = session.execute(select(Tenant).where(Tenant.slug == target_slug)).scalar_one_or_none()
+        tenant = _resolve_tenant_row(session, user, tenant_slug)
         if tenant is None:
             return [], user
         db_user = AuthenticatedUser(

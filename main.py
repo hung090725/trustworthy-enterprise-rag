@@ -11,6 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.admin_routes import router as admin_router
 from app.api.auth_routes import router as auth_router
@@ -94,7 +95,7 @@ def create_app() -> FastAPI:
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'"
         )
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
@@ -177,10 +178,14 @@ def create_app() -> FastAPI:
         """Return in-process HTTP and RAG observability metrics."""
         return metrics_collector.snapshot()
 
+    static_dir = Path(__file__).resolve().parent / "app" / "static"
+    if static_dir.exists():
+        application.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
     @application.get("/", include_in_schema=False)
     def serve_demo_ui() -> FileResponse:
         """Serve the built-in lightweight Web UI for interactive demo."""
-        return FileResponse(Path(__file__).resolve().parent / "app" / "static" / "index.html")
+        return FileResponse(static_dir / "index.html")
 
     application.include_router(auth_router)
     application.include_router(admin_router)

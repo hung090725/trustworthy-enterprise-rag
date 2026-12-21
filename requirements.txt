@@ -11,4 +11,6 @@ psycopg[binary]==3.3.10
 pgvector==0.5.1
 PyJWT==2.15.1
 google-genai>=2.34.0
+pypdf==7.4.2
+python-docx==1.2.0
 

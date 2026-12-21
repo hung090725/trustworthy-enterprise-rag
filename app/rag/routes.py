@@ -14,12 +14,19 @@ from app.rag.evidence_first import (
 from app.rag.schemas import (
     AskRequest,
     AskResponse,
+    DemoProfileSchema,
     RetrievedEvidenceSchema,
     VerifiedCitationSchema,
     VerifyClaimsRequest,
     VerifyClaimsResponse,
 )
-from app.rag.service import ask_question, get_corpus, get_llm, resolve_request_user
+from app.rag.service import (
+    DEMO_PROFILES,
+    ask_question,
+    get_corpus,
+    get_llm,
+    resolve_request_user,
+)
 from app.retrieval.hybrid import EvidenceCandidate
 
 router = APIRouter(prefix="/api/v1/rag", tags=["RAG Verification"])
@@ -65,11 +72,22 @@ def verify_claims_endpoint(payload: VerifyClaimsRequest) -> VerifyClaimsResponse
     return VerifyClaimsResponse(**_result_fields(result))
 
 
+@router.get(
+    "/demo-profiles",
+    response_model=list[DemoProfileSchema],
+    summary="List non-sensitive RBAC & tenant profiles for interactive demo",
+)
+def list_demo_profiles() -> list[DemoProfileSchema]:
+    """Return built-in demo RBAC profiles (non-sensitive mock roles only)."""
+    return [DemoProfileSchema(**p) for p in DEMO_PROFILES]
+
+
 @router.post(
     "/ask",
     response_model=AskResponse,
     responses={
         401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
         502: {"model": ErrorResponse},
         503: {"model": ErrorResponse},
     },
@@ -82,15 +100,21 @@ def ask_endpoint(
     llm: LLMProvider = Depends(get_llm),
 ) -> AskResponse:
     """Answer only from evidence the caller may read; unverified claims are never returned as answer."""
-    result, hits = ask_question(
+    result, hits, data_source = ask_question(
         question=payload.question,
         top_k=payload.top_k,
         user=user,
         corpus=corpus,
         llm=llm,
+        use_db=payload.use_db,
+        tenant_slug=payload.tenant_slug,
     )
     return AskResponse(
         **_result_fields(result),
+        data_source=data_source,
+        active_tenant=user.tenant_id,
+        active_role=user.role,
+        active_department=user.department,
         retrieved_evidence=[
             RetrievedEvidenceSchema(
                 evidence_id=hit.candidate.evidence_id,

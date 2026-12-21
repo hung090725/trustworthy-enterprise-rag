@@ -58,6 +58,9 @@ class IngestResponse(BaseModel):
     chunk_size: int
     chunk_overlap: int
     chunks: list[ChunkMetadataSchema]
+    persisted_to_db: bool = False
+    document_id: str | None = None
+    classification: str | None = None
 
 
 class DocumentListResponse(BaseModel):

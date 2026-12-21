@@ -1,8 +1,13 @@
 """API route handlers for the Document Ingestion & Chunking module."""
 
 from pathlib import Path
+import uuid
 
 from fastapi import APIRouter, File, Form, UploadFile
+from sqlalchemy import select
+
+from app.ai.factory import create_embedding_provider
+from app.ai.ollama_client import AIProviderError
 
 from app.api.schemas import (
     ChunkMetadataSchema,
@@ -17,17 +22,28 @@ from app.core.exceptions import (
     AccessDeniedPathError,
     DocumentReadError,
     EmptyDocumentError,
+    LLMUnavailableError,
     PayloadTooLargeError,
     UnsupportedFormatError,
 )
+from app.db.models import Tenant
+from app.db.repository import DocumentRepository
+from app.db.session import get_session_factory
 from app.ingestion.chunker import validate_chunk_config
+from app.ingestion.loader import extract_text_from_bytes
 from app.ingestion.pipeline import IngestionPipeline, IngestionResult
 
 router = APIRouter(prefix="/api/v1/ingestion", tags=["Document Ingestion"])
 _UPLOAD_READ_CHUNK_BYTES = 64 * 1024  # 64 KB streaming buffer to avoid unbounded RAM spikes
 
 
-def _to_ingest_response(result: IngestionResult) -> IngestResponse:
+def _to_ingest_response(
+    result: IngestionResult,
+    *,
+    persisted_to_db: bool = False,
+    document_id: str | None = None,
+    classification: str | None = None,
+) -> IngestResponse:
     """Map internal IngestionResult dataclass to API IngestResponse schema."""
     return IngestResponse(
         source_file=result.source_file,
@@ -46,6 +62,9 @@ def _to_ingest_response(result: IngestionResult) -> IngestResponse:
             )
             for chunk in result.chunks
         ],
+        persisted_to_db=persisted_to_db,
+        document_id=document_id,
+        classification=classification,
     )
 
 
@@ -135,18 +154,31 @@ def ingest_document_file(payload: IngestFileRequest) -> IngestResponse:
         413: {"model": ErrorResponse},
         415: {"model": ErrorResponse},
         422: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
     },
-    summary="Upload and ingest a UTF-8 TXT document",
+    summary="Upload and ingest a TXT, PDF, or DOCX document",
 )
 async def upload_and_ingest_document(
-    file: UploadFile = File(..., description="UTF-8 encoded .txt file"),
+    file: UploadFile = File(..., description="UTF-8 .txt file (or .pdf/.docx when enable_office_formats=true)"),
     chunk_size: int | None = Form(default=None, description="Optional chunk size (> 0)"),
     chunk_overlap: int | None = Form(default=None, description="Optional chunk overlap (>= 0)"),
+    enable_office_formats: bool = Form(default=False, description="Allow .pdf and .docx uploads"),
+    persist_to_db: bool = Form(default=False, description="Persist chunks + 768d embeddings to PostgreSQL"),
+    tenant_slug: str = Form(default="abc-corp", description="Target tenant slug when persist_to_db=true"),
+    classification: str = Form(default="internal", description="public | internal | confidential | restricted"),
+    department: str | None = Form(default=None, description="Optional owning department for RBAC grants"),
 ) -> IngestResponse:
-    """Upload a .txt file via multipart/form-data, clean its text, and return chunks."""
+    """Upload a document via multipart/form-data, extract & clean text, chunk, and optionally store in PostgreSQL."""
     resolved_size = chunk_size if chunk_size is not None else settings.default_chunk_size
     resolved_overlap = chunk_overlap if chunk_overlap is not None else settings.default_chunk_overlap
     validate_chunk_config(resolved_size, resolved_overlap)
+
+    valid_classifications = {"public", "internal", "confidential", "restricted"}
+    clean_classification = classification.strip().lower()
+    if clean_classification not in valid_classifications:
+        raise DocumentReadError(
+            f"Invalid classification '{classification}'. Must be one of: {', '.join(sorted(valid_classifications))}."
+        )
 
     raw_name = file.filename or ""
     if "\x00" in raw_name:
@@ -156,20 +188,22 @@ async def upload_and_ingest_document(
     if not filename or filename in {".", ".."}:
         raise DocumentReadError("Uploaded file must have a valid filename.")
 
+    allowed_exts = (
+        tuple(dict.fromkeys((*settings.allowed_extensions, ".pdf", ".docx")))
+        if enable_office_formats
+        else settings.allowed_extensions
+    )
     extension = Path(filename).suffix.lower()
-    if extension not in settings.allowed_extensions:
+    if extension not in allowed_exts:
         raise UnsupportedFormatError(
-            f"Unsupported file format '{extension or 'none'}'. Supported formats: {', '.join(settings.allowed_extensions)}"
+            f"Unsupported file format '{extension or 'none'}'. Supported formats: {', '.join(allowed_exts)}"
         )
 
     raw_bytes = await _read_upload_with_limit(file, settings.max_file_size_bytes, filename)
     if len(raw_bytes) == 0:
         raise EmptyDocumentError(f"Uploaded file '{filename}' is empty (0 bytes).")
 
-    try:
-        decoded_text = raw_bytes.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
-        raise DocumentReadError(f"Failed to decode uploaded file '{filename}' as valid UTF-8.") from exc
+    decoded_text = extract_text_from_bytes(raw_bytes, extension, filename)
 
     pipeline = IngestionPipeline()
     result = pipeline.process_raw_text(
@@ -178,7 +212,58 @@ async def upload_and_ingest_document(
         chunk_size=resolved_size,
         chunk_overlap=resolved_overlap,
     )
-    return _to_ingest_response(result)
+
+    persisted = False
+    doc_id: str | None = None
+    if persist_to_db:
+        if not settings.database_url:
+            raise DocumentReadError("DATABASE_URL is not configured; cannot persist document to PostgreSQL.")
+        try:
+            vectors = create_embedding_provider().embed([c.content for c in result.chunks])
+        except AIProviderError as exc:
+            raise LLMUnavailableError("Embedding provider unavailable while indexing uploaded document.") from exc
+
+        clean_dept = department.strip().lower() if department and department.strip() else None
+        grants = (
+            [("department", clean_dept, "read")]
+            if clean_dept and clean_classification in {"confidential", "restricted"}
+            else []
+        )
+        mime_map = {
+            ".txt": "text/plain",
+            ".pdf": "application/pdf",
+            ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        }
+        SessionLocal = get_session_factory()
+        with SessionLocal() as session:
+            slug = tenant_slug.strip().lower() or "abc-corp"
+            tenant = session.execute(select(Tenant).where(Tenant.slug == slug)).scalar_one_or_none()
+            if tenant is None:
+                tenant = Tenant(id=uuid.uuid4(), slug=slug, name=f"Tenant {slug}")
+                session.add(tenant)
+                session.flush()
+            repo = DocumentRepository(session)
+            doc, _created = repo.save_ingested_document(
+                tenant_id=tenant.id,
+                result=result,
+                raw_content_for_hash=decoded_text,
+                classification=clean_classification,
+                department=clean_dept,
+                mime_type=mime_map.get(extension, "application/octet-stream"),
+                embeddings=vectors,
+                grants=grants,
+                request_id="web-upload",
+            )
+            session.commit()
+            persisted = True
+            doc_id = str(doc.id)
+
+    return _to_ingest_response(
+        result,
+        persisted_to_db=persisted,
+        document_id=doc_id,
+        classification=clean_classification if persisted else None,
+    )
 
 
 @router.post(

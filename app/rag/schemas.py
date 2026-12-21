@@ -48,6 +48,8 @@ class VerifyClaimsResponse(BaseModel):
 class AskRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
     top_k: int = Field(default=3, ge=1, le=10)
+    use_db: bool = Field(default=False, description="Query PostgreSQL + pgvector instead of in-memory demo corpus")
+    tenant_slug: str = Field(default="abc-corp", min_length=1, max_length=64)
 
     @field_validator("question")
     @classmethod
@@ -72,3 +74,16 @@ class RetrievedEvidenceSchema(BaseModel):
 
 class AskResponse(VerifyClaimsResponse):
     retrieved_evidence: list[RetrievedEvidenceSchema]
+    data_source: str = "in_memory"
+    active_tenant: str = ""
+    active_role: str = ""
+    active_department: str | None = None
+
+
+class DemoProfileSchema(BaseModel):
+    id: str
+    label: str
+    tenant_slug: str
+    role: str
+    department: str | None = None
+    description: str

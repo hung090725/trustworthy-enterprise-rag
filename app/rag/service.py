@@ -4,12 +4,16 @@ from functools import lru_cache
 import json
 
 from fastapi import Header
+from sqlalchemy import select
 
-from app.ai.factory import create_llm_provider
-from app.ai.ollama_client import AIProviderError, LLMProvider
+from app.ai.factory import create_embedding_provider, create_llm_provider
+from app.ai.ollama_client import AIProviderError, EmbeddingProvider, LLMProvider
 from app.core.config import settings
-from app.core.exceptions import LLMOutputError, LLMUnavailableError
-from app.core.security import AuthenticatedUser, get_optional_user, require_auth
+from app.core.exceptions import AuthorizationError, LLMOutputError, LLMUnavailableError
+from app.core.security import VALID_ROLES, AuthenticatedUser, get_optional_user, require_auth
+from app.db.models import Tenant
+from app.db.repository import DocumentRepository
+from app.db.session import get_session_factory
 from app.evaluation.metrics import build_mock_corpus_candidates
 from app.rag.evidence_first import EvidenceFirstResult, answer_with_evidence_verification
 from app.retrieval.hybrid import EvidenceCandidate, RetrievedEvidence, retrieve_authorized_hybrid
@@ -18,6 +22,41 @@ from app.retrieval.hybrid import EvidenceCandidate, RetrievedEvidence, retrieve_
 DEMO_TENANT_ID = "tenant-abc-demo"
 MIN_LEXICAL_SCORE = 0.25
 
+DEMO_PROFILES: tuple[dict[str, str | None], ...] = (
+    {
+        "id": "sales_viewer",
+        "label": "Nhân viên Sales (ABC Corp · viewer · sales)",
+        "tenant_slug": "abc-corp",
+        "role": "viewer",
+        "department": "sales",
+        "description": "Chỉ đọc tài liệu public/internal; BỊ CHẶN tài liệu mật phòng HR/Finance.",
+    },
+    {
+        "id": "hr_viewer",
+        "label": "Nhân sự HR (ABC Corp · viewer · hr)",
+        "tenant_slug": "abc-corp",
+        "role": "viewer",
+        "department": "hr",
+        "description": "Đọc được public/internal và tài liệu confidential thuộc phòng HR.",
+    },
+    {
+        "id": "abc_admin",
+        "label": "Quản trị viên (ABC Corp · admin)",
+        "tenant_slug": "abc-corp",
+        "role": "admin",
+        "department": "it",
+        "description": "Toàn quyền truy xuất mọi tài liệu bên trong tenant ABC Corp.",
+    },
+    {
+        "id": "other_tenant_admin",
+        "label": "Tenant khác / Xâm nhập chéo (other-corp · admin)",
+        "tenant_slug": "other-corp",
+        "role": "admin",
+        "department": None,
+        "description": "Dù là admin của tenant khác vẫn bị chặn tuyệt đối (0 tài liệu).",
+    },
+)
+
 
 @lru_cache(maxsize=1)
 def _load_demo_corpus() -> tuple[EvidenceCandidate, ...]:
@@ -25,7 +64,7 @@ def _load_demo_corpus() -> tuple[EvidenceCandidate, ...]:
 
 
 def get_corpus() -> tuple[EvidenceCandidate, ...]:
-    """FastAPI dependency returning the in-memory demo corpus (replaced by PostgreSQL later)."""
+    """FastAPI dependency returning the in-memory demo corpus."""
     return _load_demo_corpus()
 
 
@@ -34,16 +73,72 @@ def get_llm() -> LLMProvider:
     return create_llm_provider()
 
 
+def get_embedder() -> EmbeddingProvider:
+    """FastAPI dependency returning the configured Embedding provider (768d)."""
+    return create_embedding_provider()
+
+
 def resolve_request_user(
     authorization: str | None = Header(default=None, alias="Authorization"),
+    demo_tenant: str | None = Header(default=None, alias="X-Demo-Tenant"),
+    demo_role: str | None = Header(default=None, alias="X-Demo-Role"),
+    demo_department: str | None = Header(default=None, alias="X-Demo-Department"),
 ) -> AuthenticatedUser:
-    """Require a JWT when AUTH_ENABLED=true; otherwise fall back to a read-only demo viewer."""
+    """Require a JWT when AUTH_ENABLED=true; allow demo RBAC headers only in non-production local mode."""
     if settings.auth_enabled:
         return require_auth(authorization)
     user = get_optional_user(authorization)
     if user is not None:
         return user
-    return AuthenticatedUser(user_id="anonymous-demo", tenant_id=DEMO_TENANT_ID, role="viewer")
+
+    if settings.app_env != "production" and (demo_tenant or demo_role or demo_department):
+        role = (demo_role or "viewer").strip().lower()
+        if role not in VALID_ROLES:
+            raise AuthorizationError(f"Invalid demo role: {role!r}")
+        tenant = (demo_tenant or DEMO_TENANT_ID).strip().lower() or DEMO_TENANT_ID
+        dept = demo_department.strip().lower() if demo_department and demo_department.strip() else None
+        return AuthenticatedUser(
+            user_id=f"demo-{role}-{dept or 'general'}",
+            tenant_id=tenant,
+            role=role,
+            department=dept,
+        )
+
+    return AuthenticatedUser(
+        user_id="anonymous-demo",
+        tenant_id=DEMO_TENANT_ID,
+        role="viewer",
+        department="sales",
+    )
+
+
+def _fetch_db_candidates(
+    *,
+    user: AuthenticatedUser,
+    tenant_slug: str,
+) -> list[EvidenceCandidate]:
+    """Resolve tenant by slug in PostgreSQL and return strictly RBAC-filtered chunks."""
+    if not settings.database_url:
+        return []
+
+    target_slug = (
+        user.tenant_id
+        if user.tenant_id not in {DEMO_TENANT_ID, ""}
+        else tenant_slug.strip().lower()
+    )
+    SessionLocal = get_session_factory()
+    with SessionLocal() as session:
+        tenant = session.execute(select(Tenant).where(Tenant.slug == target_slug)).scalar_one_or_none()
+        if tenant is None:
+            return []
+        db_user = AuthenticatedUser(
+            user_id=user.user_id,
+            tenant_id=str(tenant.id),
+            role=user.role,
+            department=user.department,
+            email=user.email,
+        )
+        return DocumentRepository(session).fetch_authorized_candidates(db_user)
 
 
 def ask_question(
@@ -53,15 +148,39 @@ def ask_question(
     user: AuthenticatedUser,
     corpus: tuple[EvidenceCandidate, ...],
     llm: LLMProvider,
-) -> tuple[EvidenceFirstResult, list[RetrievedEvidence]]:
+    use_db: bool = False,
+    tenant_slug: str = "abc-corp",
+    embedder: EmbeddingProvider | None = None,
+) -> tuple[EvidenceFirstResult, list[RetrievedEvidence], str]:
     """Retrieve only authorized evidence, then generate and verify atomic claims."""
+    query_embedding: list[float] | None = None
+    active_candidates: list[EvidenceCandidate] | tuple[EvidenceCandidate, ...] = corpus
+    data_source = "in_memory"
+    min_lex = MIN_LEXICAL_SCORE
+    min_vec = 0.0
+
+    if use_db and settings.database_url:
+        data_source = "postgresql_pgvector"
+        active_candidates = _fetch_db_candidates(user=user, tenant_slug=tenant_slug)
+        if active_candidates:
+            active_embedder = embedder or get_embedder()
+            try:
+                query_embedding = active_embedder.embed([question])[0]
+            except AIProviderError as exc:
+                raise LLMUnavailableError(
+                    "Configured AI embedding provider is unavailable or lacks valid credentials in .env."
+                ) from exc
+            min_lex = 0.2
+            min_vec = 0.45
+
     hits = retrieve_authorized_hybrid(
         user=user,
         query=question,
-        candidates=corpus,
-        query_embedding=None,
+        candidates=active_candidates,
+        query_embedding=query_embedding,
         top_k=top_k,
-        min_lexical_score=MIN_LEXICAL_SCORE,
+        min_lexical_score=min_lex,
+        min_vector_score=min_vec,
     )
     evidence = [hit.candidate for hit in hits]
 
@@ -73,4 +192,4 @@ def ask_question(
         ) from exc
     except (json.JSONDecodeError, ValueError) as exc:
         raise LLMOutputError("LLM returned output that is not valid structured JSON claims.") from exc
-    return result, hits
+    return result, hits, data_source

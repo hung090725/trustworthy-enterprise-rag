@@ -29,16 +29,17 @@
     }
     .badge.ok { background: #16a34a; }
     .badge.warn { background: #d97706; }
-    main { max-width: 1020px; margin: 22px auto; padding: 0 16px; display: grid; gap: 18px; }
+    main { max-width: 1060px; margin: 22px auto; padding: 0 16px; display: grid; gap: 18px; }
     .card {
       background: var(--card); border: 1px solid var(--border); border-radius: 10px;
       padding: 18px 20px; box-shadow: 0 1px 3px rgba(15,23,42,0.05);
     }
     .card h2 { margin: 0 0 10px; font-size: 16px; color: var(--navy); }
-    textarea, input[type="number"] {
-      width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
-      font: inherit; font-size: 14px;
+    textarea, input[type="number"], select {
+      padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+      font: inherit; font-size: 13.5px; background: #fff;
     }
+    textarea { width: 100%; }
     .row { display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
     button {
       background: var(--navy); color: #fff; border: 0; border-radius: 8px;
@@ -62,14 +63,18 @@
     }
     .citation code { background: #f1f5f9; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
     .muted { color: var(--muted); font-size: 13px; }
-    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; }
+    .rbac-bar {
+      background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 14px;
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+    }
   </style>
 </head>
 <body>
   <header>
     <div>
       <h1>Trustworthy Enterprise RAG Platform</h1>
-      <div class="sub">Hỏi đáp tri thức doanh nghiệp có kiểm chứng trích dẫn &amp; chống hallucination (ABC Corporation Mock Data)</div>
+      <div class="sub">PostgreSQL + pgvector (768d) · Evidence-first Verification · Multi-Tenant RBAC</div>
     </div>
     <div class="badges">
       <span id="healthBadge" class="badge">Đang kiểm tra hệ thống...</span>
@@ -79,10 +84,24 @@
 
   <main>
     <section class="card">
+      <h2>0. Giả lập Đăng nhập &amp; Phân quyền (RBAC / Tenant Isolation Demo)</h2>
+      <div class="rbac-bar">
+        <div>
+          <label class="muted"><strong>Người dùng đang đóng vai:</strong> </label>
+          <select id="profileSelect" onchange="updateProfileNote()"></select>
+        </div>
+        <div id="profileNote" class="muted"></div>
+      </div>
+    </section>
+
+    <section class="card">
       <h2>1. Hỏi đáp Evidence-first RAG (Gemini + Kiểm chứng trích dẫn)</h2>
-      <textarea id="questionInput" rows="2" placeholder="Nhập câu hỏi về quy trình, nghỉ phép, bảo mật ABC Corporation..."></textarea>
+      <textarea id="questionInput" rows="2" placeholder="Nhập câu hỏi về quy trình, nghỉ phép, bảo mật hoặc tài liệu bạn vừa upload..."></textarea>
       <div class="row">
         <button id="askBtn" onclick="askQuestion()">Hỏi &amp; Kiểm chứng</button>
+        <label class="muted"><input id="useDbToggle" type="checkbox" checked /> Truy vấn trực tiếp Neon PostgreSQL + pgvector</label>
+      </div>
+      <div class="row">
         <button class="secondary" onclick="setSample('Nhân sự chính thức tại ABC Corporation được hưởng bao nhiêu ngày nghỉ phép năm?')">Mẫu 1: Phép năm</button>
         <button class="secondary" onclick="setSample('Thời gian phản hồi sự cố mức P1 tại IT Helpdesk là bao lâu?')">Mẫu 2: SLA P1</button>
         <button class="secondary" onclick="setSample('Cổ tức quý IV năm 2026 của ABC Corporation là bao nhiêu phần trăm?')">Mẫu 3: Ngoài phạm vi (từ chối)</button>
@@ -92,29 +111,62 @@
 
     <div class="grid2">
       <section class="card">
-        <h2>2. Nạp &amp; Cắt đoạn tệp (.txt UTF-8)</h2>
-        <input id="fileInput" type="file" accept=".txt" />
+        <h2>2. Nạp &amp; Lưu tài liệu (.txt, .pdf, .docx) vào Neon</h2>
+        <input id="fileInput" type="file" accept=".txt,.pdf,.docx" />
         <div class="row">
-          <label class="muted">chunk_size: <input id="chunkSize" type="number" value="300" style="width:80px" /></label>
-          <label class="muted">overlap: <input id="chunkOverlap" type="number" value="60" style="width:70px" /></label>
-          <button onclick="uploadTxt()">Upload &amp; Chunk</button>
+          <label class="muted">chunk_size: <input id="chunkSize" type="number" value="400" style="width:78px" /></label>
+          <label class="muted">overlap: <input id="chunkOverlap" type="number" value="80" style="width:68px" /></label>
+        </div>
+        <div class="row">
+          <label class="muted">Phân loại:
+            <select id="docClass">
+              <option value="internal">internal (mọi nhân viên)</option>
+              <option value="public">public (công khai nội bộ)</option>
+              <option value="confidential">confidential (chỉ phòng ban / admin)</option>
+              <option value="restricted">restricted (hạn chế tối đa)</option>
+            </select>
+          </label>
+          <label class="muted">Phòng ban:
+            <select id="docDept">
+              <option value="">-- Không giới hạn --</option>
+              <option value="hr">hr (Nhân sự)</option>
+              <option value="sales">sales (Kinh doanh)</option>
+              <option value="it">it (Kỹ thuật)</option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
+          <label class="muted"><input id="persistDbToggle" type="checkbox" checked /> Lưu vào Neon Postgres + Embedding 768d</label>
+          <button id="uploadBtn" onclick="uploadDoc()">Upload &amp; Index</button>
         </div>
         <div id="uploadResult" class="muted" style="margin-top:10px"></div>
       </section>
 
       <section class="card">
-        <h2>3. Tài liệu giả lập sẵn có</h2>
+        <h2>3. Tài liệu mẫu sẵn có (ABC Corporation)</h2>
         <div id="docList" class="muted">Đang tải danh sách...</div>
       </section>
     </div>
   </main>
 
   <script>
+    let PROFILES = [];
+
     function setSample(text) {
       document.getElementById("questionInput").value = text;
     }
 
-    async function loadHealthAndDocs() {
+    function selectedProfile() {
+      const id = document.getElementById("profileSelect").value;
+      return PROFILES.find(p => p.id === id) || { tenant_slug: "abc-corp", role: "viewer", department: "sales", description: "" };
+    }
+
+    function updateProfileNote() {
+      const p = selectedProfile();
+      document.getElementById("profileNote").textContent = p.description || "";
+    }
+
+    async function loadInit() {
       const badge = document.getElementById("healthBadge");
       try {
         const res = await fetch("/health/ready");
@@ -123,14 +175,26 @@
         if (db.reachable && db.pgvector) {
           badge.textContent = "Neon PostgreSQL + pgvector: Sẵn sàng";
           badge.className = "badge ok";
+          document.getElementById("useDbToggle").checked = true;
+          document.getElementById("persistDbToggle").checked = true;
         } else {
           badge.textContent = "Chế độ Local (chưa kết nối DB)";
           badge.className = "badge warn";
+          document.getElementById("useDbToggle").checked = false;
+          document.getElementById("persistDbToggle").checked = false;
         }
       } catch {
         badge.textContent = "Lỗi kết nối";
         badge.className = "badge warn";
       }
+
+      try {
+        const pRes = await fetch("/api/v1/rag/demo-profiles");
+        PROFILES = await pRes.json();
+        const sel = document.getElementById("profileSelect");
+        sel.innerHTML = PROFILES.map(p => `<option value="${p.id}">${p.label}</option>`).join("");
+        updateProfileNote();
+      } catch {}
 
       try {
         const dRes = await fetch("/api/v1/ingestion/documents");
@@ -147,13 +211,25 @@
       const box = document.getElementById("askResult");
       const btn = document.getElementById("askBtn");
       if (!q) { box.innerHTML = '<div class="answer-box">Vui lòng nhập câu hỏi.</div>'; return; }
+      const p = selectedProfile();
       btn.disabled = true;
-      box.innerHTML = '<div class="muted" style="margin-top:10px">Đang truy xuất bằng chứng và kiểm chứng trích dẫn...</div>';
+      box.innerHTML = '<div class="muted" style="margin-top:10px">Đang truy xuất theo quyền RBAC &amp; kiểm chứng trích dẫn...</div>';
       try {
+        const headers = {
+          "Content-Type": "application/json",
+          "X-Demo-Tenant": p.tenant_slug,
+          "X-Demo-Role": p.role,
+          "X-Demo-Department": p.department || ""
+        };
         const res = await fetch("/api/v1/rag/ask", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ question: q, top_k: 3 })
+          headers,
+          body: JSON.stringify({
+            question: q,
+            top_k: 3,
+            use_db: document.getElementById("useDbToggle").checked,
+            tenant_slug: p.tenant_slug
+          })
         });
         const data = await res.json();
         if (!res.ok) {
@@ -171,7 +247,7 @@
         box.innerHTML = `
           <div style="margin-top:12px">
             <span class="status-pill ${pillCls}">Trạng thái: ${data.status}</span>
-            <span class="muted" style="margin-left:8px">Tỷ lệ kiểm chứng: ${Math.round((data.verification_ratio || 0) * 100)}% | Bị loại do thiếu bằng chứng: ${rejCount}</span>
+            <span class="muted" style="margin-left:8px">Nguồn: <code>${data.data_source}</code> | Quyền: <code>${data.active_tenant}/${data.active_role}${data.active_department ? '/' + data.active_department : ''}</code> | Kiểm chứng: ${Math.round((data.verification_ratio || 0) * 100)}% (Loại: ${rejCount})</span>
           </div>
           <div class="answer-box">${data.answer}</div>
           ${claimsHtml}
@@ -181,24 +257,41 @@
       }
     }
 
-    async function uploadTxt() {
+    async function uploadDoc() {
       const fileInput = document.getElementById("fileInput");
       const out = document.getElementById("uploadResult");
-      if (!fileInput.files.length) { out.textContent = "Hãy chọn 1 file .txt trước."; return; }
-      const form = new FormData();
-      form.append("file", fileInput.files[0]);
-      form.append("chunk_size", document.getElementById("chunkSize").value);
-      form.append("chunk_overlap", document.getElementById("chunkOverlap").value);
-      const res = await fetch("/api/v1/ingestion/upload", { method: "POST", body: form });
-      const data = await res.json();
-      if (!res.ok) {
-        out.innerHTML = `<span class="status-pill pill-error">${data.error_code}</span> ${data.message}`;
-        return;
+      const btn = document.getElementById("uploadBtn");
+      if (!fileInput.files.length) { out.textContent = "Hãy chọn 1 file .txt, .pdf hoặc .docx trước."; return; }
+      const p = selectedProfile();
+      btn.disabled = true;
+      out.textContent = "Đang trích xuất văn bản, cắt đoạn và tạo embedding 768d...";
+      try {
+        const form = new FormData();
+        form.append("file", fileInput.files[0]);
+        form.append("chunk_size", document.getElementById("chunkSize").value);
+        form.append("chunk_overlap", document.getElementById("chunkOverlap").value);
+        form.append("enable_office_formats", "true");
+        form.append("persist_to_db", document.getElementById("persistDbToggle").checked ? "true" : "false");
+        form.append("tenant_slug", p.tenant_slug === "other-corp" ? "abc-corp" : p.tenant_slug);
+        form.append("classification", document.getElementById("docClass").value);
+        form.append("department", document.getElementById("docDept").value);
+
+        const res = await fetch("/api/v1/ingestion/upload", { method: "POST", body: form });
+        const data = await res.json();
+        if (!res.ok) {
+          out.innerHTML = `<span class="status-pill pill-error">${data.error_code}</span> ${data.message}`;
+          return;
+        }
+        const dbMsg = data.persisted_to_db
+          ? ` | Đã lưu Neon DB (<code>${data.classification}</code>, id: <code>${data.document_id}</code>)`
+          : " | Chế độ chỉ cắt đoạn (chưa lưu DB)";
+        out.innerHTML = `<strong>${data.source_file}</strong>: ${data.total_chunks} chunks (${data.cleaned_char_count} ký tự)${dbMsg}`;
+      } finally {
+        btn.disabled = false;
       }
-      out.innerHTML = `<strong>${data.source_file}</strong>: ${data.total_chunks} chunks (${data.cleaned_char_count} ký tự sau làm sạch).`;
     }
 
-    loadHealthAndDocs();
+    loadInit();
   </script>
 </body>
 </html>

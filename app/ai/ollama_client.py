@@ -8,7 +8,11 @@ import httpx
 from app.core.config import settings
 
 
-class OllamaClientError(RuntimeError):
+class AIProviderError(RuntimeError):
+    """Base runtime error for any configured embedding or LLM provider."""
+
+
+class OllamaClientError(AIProviderError):
     """Raised when communicating with or parsing responses from Ollama fails."""
 
 

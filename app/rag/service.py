@@ -5,7 +5,8 @@ import json
 
 from fastapi import Header
 
-from app.ai.ollama_client import LLMProvider, OllamaClient, OllamaClientError
+from app.ai.factory import create_llm_provider
+from app.ai.ollama_client import AIProviderError, LLMProvider
 from app.core.config import settings
 from app.core.exceptions import LLMOutputError, LLMUnavailableError
 from app.core.security import AuthenticatedUser, get_optional_user, require_auth
@@ -29,8 +30,8 @@ def get_corpus() -> tuple[EvidenceCandidate, ...]:
 
 
 def get_llm() -> LLMProvider:
-    """FastAPI dependency returning the local Ollama LLM client."""
-    return OllamaClient()
+    """FastAPI dependency returning the configured LLM provider (Gemini default or Ollama)."""
+    return create_llm_provider()
 
 
 def resolve_request_user(
@@ -66,8 +67,10 @@ def ask_question(
 
     try:
         result = answer_with_evidence_verification(question=question, evidence=evidence, llm=llm)
-    except OllamaClientError as exc:
-        raise LLMUnavailableError("Local LLM service is unavailable. Check that Ollama is running.") from exc
+    except AIProviderError as exc:
+        raise LLMUnavailableError(
+            "Configured AI provider is unavailable or lacks valid credentials in .env."
+        ) from exc
     except (json.JSONDecodeError, ValueError) as exc:
         raise LLMOutputError("LLM returned output that is not valid structured JSON claims.") from exc
     return result, hits

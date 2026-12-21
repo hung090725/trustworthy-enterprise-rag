@@ -73,12 +73,20 @@ class Settings:
     jwt_issuer: str = "trustworthy-enterprise-rag"
     jwt_audience: str = "trustworthy-rag-api"
     jwt_access_token_expire_minutes: int = 60
+    # Swappable AI Provider ("gemini" default Free API, or "ollama" local/on-prem)
+    ai_provider: str = "gemini"
+    embedding_provider: str = "gemini"
+    embedding_dimension: int = 768
+    # Gemini API (google-genai)
+    gemini_api_key: str = ""
+    gemini_embedding_model: str = "gemini-embedding-001"
+    gemini_llm_model: str = "gemini-4-hydrogen"
+    gemini_max_retries: int = 3
+    gemini_retry_base_delay: float = 1.0
     # Local LLM & Embedding (Ollama)
-    embedding_provider: str = "ollama"
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_embedding_model: str = "nomic-embed-text"
     ollama_llm_model: str = "qwen2.5:7b"
-    embedding_dimension: int = 768
 
 
 def _validate_settings(
@@ -94,6 +102,8 @@ def _validate_settings(
     jwt_algorithm: str = "HS256",
     jwt_access_token_expire_minutes: int = 60,
     embedding_dimension: int = 768,
+    ai_provider: str = "gemini",
+    gemini_max_retries: int = 3,
 ) -> None:
     """Fail fast at startup if core ingestion, database, or security settings are invalid."""
     if default_chunk_size <= 0:
@@ -114,6 +124,10 @@ def _validate_settings(
         raise ValueError(f"DB_POOL_TIMEOUT must be > 0, got: {db_pool_timeout}")
     if embedding_dimension <= 0:
         raise ValueError(f"EMBEDDING_DIMENSION must be > 0, got: {embedding_dimension}")
+    if ai_provider not in {"gemini", "ollama"}:
+        raise ValueError(f"AI_PROVIDER must be 'gemini' or 'ollama', got: {ai_provider!r}")
+    if gemini_max_retries < 0:
+        raise ValueError(f"GEMINI_MAX_RETRIES must be >= 0, got: {gemini_max_retries}")
     if jwt_access_token_expire_minutes <= 0:
         raise ValueError(
             f"JWT_ACCESS_TOKEN_EXPIRE_MINUTES must be > 0, got: {jwt_access_token_expire_minutes}"
@@ -144,6 +158,16 @@ def get_settings() -> Settings:
     jwt_algorithm = os.getenv("JWT_ALGORITHM", "HS256")
     jwt_access_token_expire_minutes = _parse_int_env("JWT_ACCESS_TOKEN_EXPIRE_MINUTES", 60)
     embedding_dimension = _parse_int_env("EMBEDDING_DIMENSION", 768)
+    raw_provider = os.getenv("AI_PROVIDER") or os.getenv("EMBEDDING_PROVIDER") or "gemini"
+    ai_provider = raw_provider.strip().lower()
+    gemini_max_retries = _parse_int_env("GEMINI_MAX_RETRIES", 3)
+    raw_delay = os.getenv("GEMINI_RETRY_BASE_DELAY", "1.0").strip()
+    try:
+        gemini_retry_base_delay = float(raw_delay) if raw_delay else 1.0
+    except ValueError as exc:
+        raise ValueError(f"GEMINI_RETRY_BASE_DELAY must be a number, got: {raw_delay!r}") from exc
+    if gemini_retry_base_delay < 0:
+        raise ValueError("GEMINI_RETRY_BASE_DELAY must be >= 0.")
 
     _validate_settings(
         default_chunk_size,
@@ -157,6 +181,8 @@ def get_settings() -> Settings:
         jwt_algorithm=jwt_algorithm,
         jwt_access_token_expire_minutes=jwt_access_token_expire_minutes,
         embedding_dimension=embedding_dimension,
+        ai_provider=ai_provider,
+        gemini_max_retries=gemini_max_retries,
     )
 
     return Settings(
@@ -178,11 +204,17 @@ def get_settings() -> Settings:
         jwt_issuer=os.getenv("JWT_ISSUER", "trustworthy-enterprise-rag"),
         jwt_audience=os.getenv("JWT_AUDIENCE", "trustworthy-rag-api"),
         jwt_access_token_expire_minutes=jwt_access_token_expire_minutes,
-        embedding_provider=os.getenv("EMBEDDING_PROVIDER", "ollama").strip().lower(),
+        ai_provider=ai_provider,
+        embedding_provider=ai_provider,
+        embedding_dimension=embedding_dimension,
+        gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
+        gemini_embedding_model=os.getenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001").strip(),
+        gemini_llm_model=os.getenv("GEMINI_LLM_MODEL", "gemini-4-hydrogen").strip(),
+        gemini_max_retries=gemini_max_retries,
+        gemini_retry_base_delay=gemini_retry_base_delay,
         ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/"),
         ollama_embedding_model=os.getenv("OLLAMA_EMBEDDING_MODEL", "nomic-embed-text"),
         ollama_llm_model=os.getenv("OLLAMA_LLM_MODEL", "qwen2.5:7b"),
-        embedding_dimension=embedding_dimension,
     )
 
 

@@ -10,12 +10,15 @@ __pycache__/
 venv/
 ENV/
 
-# Local environment secrets & overrides
+# Local environment secrets & overrides (NEVER commit real keys or Neon URLs)
 .env
-.env.local
+.env.*
+!.env.example
 
-# Database backups
+# Database backups & local submission staging
 backups/
+HungNV279_Nop_Tuan2/
+*.zip
 
 # IDE & OS & Office temp locks
 .vscode/

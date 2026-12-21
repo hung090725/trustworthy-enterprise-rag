@@ -1,44 +1,43 @@
-# Production Runbook
+# Production & Lightweight Cloud Runbook
 
-> Trạng thái xác minh: các file dưới đây đã được viết nhưng **chưa chạy thật** vì máy phát triển chưa cài Docker Desktop. Chỉ `pytest` và `alembic upgrade head --sql` (offline) đã được chạy thật.
+## 1. Hai chế độ triển khai (On-Premise Docker & Lightweight Cloud)
 
-## 1. Khởi động
+Hệ thống thiết kế tách hoàn toàn cấu hình qua `.env` nên chạy y hệt nhau trên cả **Cloud PostgreSQL (Neon)** lẫn **On-Premise Docker (`pgvector/pgvector:pg16`)** mà không đổi một dòng code hay migration nào:
 
+### Phương án A — Siêu nhẹ trên máy cá nhân (Neon Postgres + Gemini Free API — 0 GB ổ cứng)
+1. Sao chép tệp mẫu cấu hình:
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+2. Mở `.env` (đã bị chặn tuyệt đối trong `.gitignore`) và điền:
+   - `DATABASE_URL=postgresql+psycopg://<user>:<pass>@<endpoint>.neon.tech/neondb?sslmode=require` *(chỉ nạp dữ liệu giả lập `ABC Corporation`)*
+   - `AI_PROVIDER=gemini`
+   - `GEMINI_API_KEY=<key_tu_google_ai_studio>`
+3. Chạy migration tạo bảng, chỉ mục HNSW `VECTOR(768)` và Row-Level Security (RLS):
+   ```powershell
+   python -m alembic upgrade head
+   python -m uvicorn main:app --host 127.0.0.1 --port 8000
+   ```
+
+### Phương án B — On-Premise / Self-Hosted (Docker Compose + Ollama Local)
+File `docker-compose.yml` chuẩn `pgvector/pgvector:pg16` vẫn được giữ sẵn trong repository:
 ```powershell
-Copy-Item .env.example .env        # tự đặt POSTGRES_PASSWORD và JWT_SECRET_KEY (>= 32 ký tự)
-docker compose up -d postgres      # chỉ database
-python -m alembic upgrade head     # tạo schema + HNSW index + RLS
-docker compose --profile app up -d --build   # API (tùy chọn)
+docker compose up -d postgres
+python -m alembic upgrade head
+# Đổi AI_PROVIDER=ollama trong .env nếu muốn chạy hoàn toàn offline không qua mạng ngoài
 ```
 
-- API: `http://127.0.0.1:8000/docs`
-- Liveness: `GET /health` — Readiness (DB + pgvector): `GET /health/ready`
+## 2. Chốt an toàn bảo mật & Kiến trúc
 
-## 2. Bảo mật khi triển khai
-
-| Hạng mục | Cách thực hiện |
+| Hạng mục | Thiết kế đã áp dụng |
 |---|---|
-| Bí mật | Chỉ nằm trong `.env` (đã nằm trong `.gitignore` và `.dockerignore`) |
-| Xác thực | Đặt `AUTH_ENABLED=true` và `JWT_SECRET_KEY` ngẫu nhiên >= 32 ký tự (cấu hình sai sẽ làm ứng dụng không khởi động) |
-| Container | Chạy bằng user không phải root (`Dockerfile`) |
-| Cổng mạng | Postgres và API chỉ bind `127.0.0.1` |
-| Cách ly tenant | Row-Level Security trong migration `0001`, ứng dụng gọi `set_tenant_context()` |
+| **Khóa chặt `.env`** | `.gitignore` và `.dockerignore` chặn `.env` & `.env.*`; `.env.example` chỉ chứa biến rỗng |
+| **Không lộ API Key** | `GeminiClient` ẩn key khỏi `__repr__` và thông báo ngoại lệ (`GeminiClientError`) |
+| **Cố định Vector `768` chiều** | `EmbedContentConfig(output_dimensionality=768)` đồng nhất 100% với `nomic-embed-text` (Ollama) và cột `VECTOR(768)` trong migration `0001` |
+| **Chống lỗi Rate Limit `429`** | Tự động exponential backoff + jitter khi gặp HTTP `429` / `5xx` tạm thời (`GEMINI_MAX_RETRIES=3`) |
+| **Không lưu dữ liệu lên server AI** | `interactions.create(..., store=False)` tắt lưu trữ lịch sử prompt mặc định |
+| **Cách ly đa Tenant** | Row-Level Security (RLS) cấp PostgreSQL + lọc RBAC trước khi xếp hạng RRF |
 
-## 3. Backup / Restore
-
-```powershell
-./scripts/backup_postgres.ps1
-./scripts/restore_postgres.ps1 -BackupFile backups/<file>.dump
-```
-
-Thư mục `backups/` không được commit (nên thêm vào `.gitignore`).
-
-## 4. CI
-
-`.github/workflows/ci.yml` chạy `pytest` và kiểm tra migration Alembic ở chế độ offline mỗi lần push/PR.
-
-## 5. Hạn chế đã biết
-
-- Chưa có endpoint ingest ghi vào PostgreSQL và endpoint hỏi đáp end-to-end dùng Ollama (hiện có engine + `POST /api/v1/rag/verify-claims`).
-- Embedding mới có adapter, chưa chạy với Ollama thật nên chưa có số đo dense retrieval.
-- Chưa có giao diện người dùng và monitoring/metrics.
+## 3. Kiểm tra sức khỏe & CI
+- Liveness: `GET /health` — Readiness (kiểm tra kết nối PostgreSQL + extension `vector`): `GET /health/ready`
+- CI tự động: `.github/workflows/ci.yml` chạy toàn bộ `pytest` và `alembic upgrade head --sql` mỗi khi push/PR.

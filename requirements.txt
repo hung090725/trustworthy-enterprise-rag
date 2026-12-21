@@ -10,3 +10,5 @@ alembic==1.20.1
 psycopg[binary]==3.3.10
 pgvector==0.5.1
 PyJWT==2.15.1
+google-genai>=2.34.0
+

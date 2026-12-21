@@ -246,3 +246,57 @@ def test_orm_roundtrip_for_rbac_versioning_embeddings_rag_and_eval() -> None:
         assert repo.list_authorized_document_ids(viewer) == []
 
     engine.dispose()
+
+
+def test_partial_transaction_rollback_preserves_consistency() -> None:
+    """Verify failed transaction rolls back without leaving orphan document rows."""
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    Base.metadata.create_all(engine)
+    SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+
+    with SessionLocal() as session:
+        tenant = Tenant(id=uuid.uuid4(), slug="rollback-corp", name="Rollback Corp")
+        session.add(tenant)
+        session.commit()
+
+    with SessionLocal() as session:
+        doc = Document(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            source_file="broken.txt",
+            file_hash_sha256="c" * 64,
+            original_char_count=10,
+            cleaned_char_count=10,
+            chunk_size=100,
+            chunk_overlap=10,
+        )
+        session.add(doc)
+        session.flush()
+        session.rollback()
+
+    with SessionLocal() as session:
+        assert session.query(Document).count() == 0
+
+    engine.dispose()
+
+
+def test_remaining_endpoints_enforce_auth_when_auth_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify eval/summary, eval/history, and verify-claims reject anonymous calls when AUTH_ENABLED=true."""
+    from dataclasses import replace
+
+    from fastapi.testclient import TestClient
+
+    from app.core.config import settings
+    from main import create_app
+
+    secured = replace(settings, auth_enabled=True, jwt_secret_key="test-secret-key-for-phase1-regression")
+    monkeypatch.setattr("app.core.security.settings", secured)
+    monkeypatch.setattr("app.rag.service.settings", secured)
+    client = TestClient(create_app())
+
+    assert client.get("/api/v1/rag/eval/summary").status_code == 401
+    assert client.get("/api/v1/rag/eval/history").status_code == 401
+    assert client.post(
+        "/api/v1/rag/verify-claims",
+        json={"question": "test", "evidence": [], "claims": []},
+    ).status_code == 401

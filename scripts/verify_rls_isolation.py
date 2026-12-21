@@ -41,6 +41,10 @@ def main() -> int:
         )
         other_tenant_docs = conn.execute(text("SELECT count(*) FROM documents")).scalar()
         other_tenant_chunks = conn.execute(text("SELECT count(*) FROM document_chunks")).scalar()
+        other_tenant_users = conn.execute(text("SELECT count(*) FROM users")).scalar()
+        other_tenant_audits = conn.execute(text("SELECT count(*) FROM audit_logs")).scalar()
+        other_tenant_convs = conn.execute(text("SELECT count(*) FROM conversations")).scalar()
+        other_tenant_jobs = conn.execute(text("SELECT count(*) FROM ingestion_jobs")).scalar()
 
     with engine.begin() as conn:
         conn.execute(text("SET LOCAL ROLE rag_app_user"))
@@ -53,10 +57,20 @@ def main() -> int:
 
     print(
         f"FORCE_RLS_TABLES={force_rls_count} | "
-        f"OTHER_TENANT(docs={other_tenant_docs}, chunks={other_tenant_chunks}) | "
+        f"OTHER_TENANT(docs={other_tenant_docs}, chunks={other_tenant_chunks}, "
+        f"users={other_tenant_users}, audits={other_tenant_audits}, "
+        f"convs={other_tenant_convs}, jobs={other_tenant_jobs}) | "
         f"OWN_TENANT(docs={own_tenant_docs}, chunks={own_tenant_chunks})"
     )
-    if other_tenant_docs != 0 or other_tenant_chunks != 0 or own_tenant_docs == 0:
+    if (
+        other_tenant_docs != 0
+        or other_tenant_chunks != 0
+        or other_tenant_users != 0
+        or other_tenant_audits != 0
+        or other_tenant_convs != 0
+        or other_tenant_jobs != 0
+        or own_tenant_docs == 0
+    ):
         print("RLS ISOLATION CHECK FAILED")
         return 1
     print("RLS ISOLATION CHECK: PASSED")

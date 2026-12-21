@@ -56,7 +56,10 @@ def _result_fields(result: EvidenceFirstResult) -> dict[str, object]:
     response_model=VerifyClaimsResponse,
     summary="Verify atomic claims and citations against supplied evidence blocks",
 )
-def verify_claims_endpoint(payload: VerifyClaimsRequest) -> VerifyClaimsResponse:
+def verify_claims_endpoint(
+    payload: VerifyClaimsRequest,
+    _user: AuthenticatedUser = Depends(resolve_request_user),
+) -> VerifyClaimsResponse:
     """Independently check whether each claim's cited evidence_id and quote match verbatim."""
     candidates = [
         EvidenceCandidate(
@@ -84,7 +87,9 @@ def verify_claims_endpoint(payload: VerifyClaimsRequest) -> VerifyClaimsResponse
     "/eval/summary",
     summary="Run deterministic golden evaluation regression summary",
 )
-def eval_summary_endpoint() -> dict[str, object]:
+def eval_summary_endpoint(
+    _user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
     """Return quantitative retrieval & abstention metrics on the golden dataset."""
     return run_regression_suite().to_dict()
 
@@ -93,7 +98,9 @@ def eval_summary_endpoint() -> dict[str, object]:
     "/eval/history",
     summary="List persisted evaluation runs and detect quality degradation",
 )
-def eval_history_endpoint() -> dict[str, object]:
+def eval_history_endpoint(
+    _user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
     """Return evaluation run history and automatic comparison of the two most recent runs."""
     history_dir = Path(__file__).resolve().parent.parent.parent / "data" / "eval" / "history"
     runs = list_evaluation_runs(history_dir)

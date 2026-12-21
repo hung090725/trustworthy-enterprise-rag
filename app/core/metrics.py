@@ -1,9 +1,24 @@
 """Thread-safe in-process observability metrics: HTTP, DB, Embedding, LLM, Jobs, Retries, and RAG."""
 
 from dataclasses import dataclass, field
+from pathlib import Path
 import threading
 
 from app.core.resilience import embedding_circuit_breaker, llm_circuit_breaker
+
+
+def _read_process_rss_mb() -> float | None:
+    """Read Linux VmRSS in MB when available to detect memory pressure early."""
+    proc_status = Path("/proc/self/status")
+    if proc_status.exists():
+        try:
+            for line in proc_status.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("VmRSS:"):
+                    kb = int(line.split()[1])
+                    return round(kb / 1024.0, 2)
+        except (OSError, ValueError, IndexError):
+            return None
+    return None
 
 
 @dataclass
@@ -137,6 +152,9 @@ class MetricsCollector:
                 "circuit_breakers": {
                     "embedding": embedding_circuit_breaker.snapshot().state,
                     "llm": llm_circuit_breaker.snapshot().state,
+                },
+                "memory": {
+                    "process_rss_mb": _read_process_rss_mb(),
                 },
             }
 

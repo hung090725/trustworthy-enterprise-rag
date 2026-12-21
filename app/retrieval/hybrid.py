@@ -253,17 +253,17 @@ def build_pgvector_hybrid_sql() -> str:
             dc.content,
             dc.start_position,
             dc.end_position,
-            (1 - (dc.embedding <=> :query_embedding)) AS vector_score,
-            ROW_NUMBER() OVER (ORDER BY dc.embedding <=> :query_embedding ASC) AS v_rank
+            (1 - (dc.embedding <=> CAST(:query_embedding AS vector))) AS vector_score,
+            ROW_NUMBER() OVER (ORDER BY dc.embedding <=> CAST(:query_embedding AS vector) ASC) AS v_rank
         FROM document_chunks dc
         JOIN documents d ON d.id = dc.document_id
         WHERE dc.tenant_id = :tenant_id
           AND d.tenant_id = :tenant_id
           AND dc.embedding IS NOT NULL
           AND d.id = ANY(:allowed_document_ids)
-          AND (:classification_filter IS NULL OR d.classification = :classification_filter)
-          AND (:department_filter IS NULL OR d.department = :department_filter)
-        ORDER BY dc.embedding <=> :query_embedding ASC
+          AND (CAST(:classification_filter AS text) IS NULL OR d.classification = CAST(:classification_filter AS text))
+          AND (CAST(:department_filter AS text) IS NULL OR d.department = CAST(:department_filter AS text))
+        ORDER BY dc.embedding <=> CAST(:query_embedding AS vector) ASC
         LIMIT :candidate_limit
     ),
     fts_hits AS (
@@ -290,8 +290,8 @@ def build_pgvector_hybrid_sql() -> str:
         WHERE dc.tenant_id = :tenant_id
           AND d.tenant_id = :tenant_id
           AND d.id = ANY(:allowed_document_ids)
-          AND (:classification_filter IS NULL OR d.classification = :classification_filter)
-          AND (:department_filter IS NULL OR d.department = :department_filter)
+          AND (CAST(:classification_filter AS text) IS NULL OR d.classification = CAST(:classification_filter AS text))
+          AND (CAST(:department_filter AS text) IS NULL OR d.department = CAST(:department_filter AS text))
           AND (
               to_tsvector('simple', dc.content) @@ plainto_tsquery('simple', :query_text)
               OR similarity(dc.content, :query_text) > 0

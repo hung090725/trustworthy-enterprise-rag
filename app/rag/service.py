@@ -145,6 +145,84 @@ def _fetch_db_candidates(
         return DocumentRepository(session).fetch_authorized_candidates(db_user), db_user
 
 
+def _search_db_pgvector_bounded(
+    *,
+    user: AuthenticatedUser,
+    tenant_slug: str,
+    question: str,
+    top_k: int,
+    embedder: EmbeddingProvider,
+) -> tuple[list[RetrievedEvidence], AuthenticatedUser] | None:
+    """Push cosine + FTS ranking into PostgreSQL to keep Python RAM O(1) and avoid OOM/Swap."""
+    if not settings.database_url:
+        return None
+    target_slug = (
+        user.tenant_id
+        if user.tenant_id not in {DEMO_TENANT_ID, ""}
+        else tenant_slug.strip().lower()
+    )
+    SessionLocal = get_session_factory()
+    with SessionLocal() as session:
+        bind = session.get_bind()
+        if bind is None or bind.dialect.name != "postgresql":
+            return None
+        tenant = session.execute(select(Tenant).where(Tenant.slug == target_slug)).scalar_one_or_none()
+        if tenant is None:
+            return [], user
+        db_user = AuthenticatedUser(
+            user_id=user.user_id,
+            tenant_id=str(tenant.id),
+            role=user.role,
+            department=user.department,
+            email=user.email,
+        )
+        repo = DocumentRepository(session)
+        if not repo.list_authorized_document_ids(db_user):
+            return [], db_user
+
+        t_emb = time.perf_counter()
+        try:
+            q_vec = embedding_circuit_breaker.call(lambda: embedder.embed([question])[0])
+            metrics_collector.record_embedding((time.perf_counter() - t_emb) * 1000.0, error=False)
+        except (AIProviderError, CircuitOpenError) as exc:
+            metrics_collector.record_embedding((time.perf_counter() - t_emb) * 1000.0, error=True)
+            raise LLMUnavailableError(
+                "Configured AI embedding provider is unavailable or lacks valid credentials in .env."
+            ) from exc
+
+        rows = repo.hybrid_search_pgvector(
+            user=db_user,
+            query_text=question,
+            query_embedding=q_vec,
+            top_k=max(top_k * 2, top_k),
+            candidate_limit=20,
+        )
+        bounded_hits: list[RetrievedEvidence] = []
+        for rank_idx, row in enumerate(rows, start=1):
+            if float(row.get("vector_score") or 0.0) < 0.45 and float(row.get("lexical_score") or 0.0) < 0.2:
+                continue
+            cand = EvidenceCandidate(
+                evidence_id=str(row["chunk_id"]),
+                tenant_id=str(tenant.id),
+                document_id=str(row["document_id"]),
+                source_file=str(row["source_file"]),
+                chunk_index=int(row["chunk_index"]),
+                content=str(row["content"]),
+                start_position=int(row["start_position"]),
+                end_position=int(row["end_position"]),
+            )
+            bounded_hits.append(
+                RetrievedEvidence(
+                    candidate=cand,
+                    vector_score=round(float(row.get("vector_score") or 0.0), 6),
+                    lexical_score=round(float(row.get("lexical_score") or 0.0), 6),
+                    rrf_score=round(float(row.get("rrf_score") or 0.0), 6),
+                    rank=rank_idx,
+                )
+            )
+        return bounded_hits, db_user
+
+
 def ask_question(
     *,
     question: str,
@@ -164,32 +242,44 @@ def ask_question(
     min_vec = 0.0
 
     effective_user = user
+    hits: list[RetrievedEvidence] | None = None
     if use_db and settings.database_url:
         data_source = "postgresql_pgvector"
-        active_candidates, effective_user = _fetch_db_candidates(user=user, tenant_slug=tenant_slug)
-        if active_candidates:
-            active_embedder = embedder or get_embedder()
-            t_emb = time.perf_counter()
-            try:
-                query_embedding = embedding_circuit_breaker.call(lambda: active_embedder.embed([question])[0])
-                metrics_collector.record_embedding((time.perf_counter() - t_emb) * 1000.0, error=False)
-            except (AIProviderError, CircuitOpenError) as exc:
-                metrics_collector.record_embedding((time.perf_counter() - t_emb) * 1000.0, error=True)
-                raise LLMUnavailableError(
-                    "Configured AI embedding provider is unavailable or lacks valid credentials in .env."
-                ) from exc
-            min_lex = 0.2
-            min_vec = 0.45
+        active_embedder = embedder or get_embedder()
+        pushed = _search_db_pgvector_bounded(
+            user=user,
+            tenant_slug=tenant_slug,
+            question=question,
+            top_k=top_k,
+            embedder=active_embedder,
+        )
+        if pushed is not None:
+            hits, effective_user = pushed
+        else:
+            active_candidates, effective_user = _fetch_db_candidates(user=user, tenant_slug=tenant_slug)
+            if active_candidates:
+                t_emb = time.perf_counter()
+                try:
+                    query_embedding = embedding_circuit_breaker.call(lambda: active_embedder.embed([question])[0])
+                    metrics_collector.record_embedding((time.perf_counter() - t_emb) * 1000.0, error=False)
+                except (AIProviderError, CircuitOpenError) as exc:
+                    metrics_collector.record_embedding((time.perf_counter() - t_emb) * 1000.0, error=True)
+                    raise LLMUnavailableError(
+                        "Configured AI embedding provider is unavailable or lacks valid credentials in .env."
+                    ) from exc
+                min_lex = 0.2
+                min_vec = 0.45
 
-    hits = retrieve_authorized_hybrid(
-        user=effective_user,
-        query=question,
-        candidates=active_candidates,
-        query_embedding=query_embedding,
-        top_k=max(top_k * 2, top_k),
-        min_lexical_score=min_lex,
-        min_vector_score=min_vec,
-    )
+    if hits is None:
+        hits = retrieve_authorized_hybrid(
+            user=effective_user,
+            query=question,
+            candidates=active_candidates,
+            query_embedding=query_embedding,
+            top_k=max(top_k * 2, top_k),
+            min_lexical_score=min_lex,
+            min_vector_score=min_vec,
+        )
     hits = LexicalPhraseReranker().rerank(question, hits, top_k=top_k)
     evidence = [hit.candidate for hit in hits]
 

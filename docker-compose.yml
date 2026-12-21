@@ -3,6 +3,8 @@ services:
     image: pgvector/pgvector:pg16
     container_name: trustworthy-rag-postgres
     restart: unless-stopped
+    mem_limit: 1g
+    memswap_limit: 1g
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-trustworthy_rag}
       POSTGRES_USER: ${POSTGRES_USER:-rag_user}
@@ -36,6 +38,8 @@ services:
     build: .
     container_name: trustworthy-rag-api
     restart: unless-stopped
+    mem_limit: 1g
+    memswap_limit: 1g
     profiles: ["app"]
     depends_on:
       postgres:

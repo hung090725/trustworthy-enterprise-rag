@@ -323,6 +323,7 @@ class DocumentRepository:
 
         self._bind_rls_if_postgres(tid)
         sql = text(build_pgvector_hybrid_sql())
+        vec_literal = "[" + ",".join(str(float(x)) for x in query_embedding) + "]"
         rows = (
             self.session.execute(
                 sql,
@@ -330,7 +331,7 @@ class DocumentRepository:
                     "tenant_id": tid,
                     "allowed_document_ids": allowed_ids,
                     "query_text": query_text,
-                    "query_embedding": list(query_embedding),
+                    "query_embedding": vec_literal,
                     "candidate_limit": candidate_limit,
                     "rrf_k": rrf_k,
                     "top_k": top_k,

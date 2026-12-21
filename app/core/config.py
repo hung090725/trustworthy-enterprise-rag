@@ -6,7 +6,11 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
-load_dotenv(BASE_DIR / ".env")
+try:
+    load_dotenv(BASE_DIR / ".env")
+except PermissionError:
+    # Restricted sandboxes block reading .env; fall back cleanly to process env / defaults.
+    pass
 
 
 def _parse_int_env(name: str, default: int) -> int:
@@ -80,7 +84,7 @@ class Settings:
     # Gemini API (google-genai)
     gemini_api_key: str = ""
     gemini_embedding_model: str = "gemini-embedding-001"
-    gemini_llm_model: str = "gemini-4-hydrogen"
+    gemini_llm_model: str = "gemini-3.5-flash-lite"
     gemini_max_retries: int = 3
     gemini_retry_base_delay: float = 1.0
     # Local LLM & Embedding (Ollama)
@@ -209,7 +213,7 @@ def get_settings() -> Settings:
         embedding_dimension=embedding_dimension,
         gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
         gemini_embedding_model=os.getenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001").strip(),
-        gemini_llm_model=os.getenv("GEMINI_LLM_MODEL", "gemini-4-hydrogen").strip(),
+        gemini_llm_model=os.getenv("GEMINI_LLM_MODEL", "gemini-3.5-flash-lite").strip(),
         gemini_max_retries=gemini_max_retries,
         gemini_retry_base_delay=gemini_retry_base_delay,
         ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/"),

@@ -83,7 +83,7 @@ def test_gemini_generate_uses_interactions_api_without_deprecated_temperature() 
     assert out == '{"claims": []}'
     assert len(sdk.interactions.calls) == 1
     sent = sdk.interactions.calls[0]
-    assert sent["model"] == "gemini-4-hydrogen"
+    assert sent["model"] == "gemini-3.5-flash-lite"
     assert sent["store"] is False
     assert sent["system_instruction"] == "Chỉ trả lời từ bằng chứng"
     assert sent["response_format"]["mime_type"] == "application/json"

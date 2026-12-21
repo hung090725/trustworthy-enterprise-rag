@@ -83,7 +83,10 @@ class GeminiClient:
             raise GeminiClientError(
                 "GEMINI_API_KEY is not configured. Set GEMINI_API_KEY in local .env (never commit it)."
             )
-        self._sdk_client = genai.Client(api_key=self._api_key)
+        self._sdk_client = genai.Client(
+            api_key=self._api_key,
+            http_options={"timeout": 30_000},
+        )
         return self._sdk_client
 
     def _call_with_retry(self, operation_name: str, fn: Callable[[], Any]) -> Any:
@@ -102,7 +105,7 @@ class GeminiClient:
                 raise GeminiClientError(
                     f"Gemini {operation_name} failed (status={status_code or 'unknown'})."
                 ) from None
-            except httpx.HTTPError as exc:
+            except (httpx.HTTPError, TimeoutError) as exc:
                 if attempt < self.max_retries:
                     delay = self.base_delay_seconds * (2**attempt)
                     attempt += 1

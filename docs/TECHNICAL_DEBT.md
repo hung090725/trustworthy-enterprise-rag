@@ -1,0 +1,10 @@
+# Technical Debt Register
+
+| ID | Severity | Component | Description | Status | Recommended Remediation |
+|---|---|---|---|---|---|
+| **TD-01** | **Medium** | `app/core/security.py` | `TokenRevocationStore`, `SessionRegistry`, `PasswordResetStore`, `LoginProtectionGuard`, `ApiRateLimiter` are stored in process-local RAM (lost on restart / not shared across multiple workers). | `PARTIALLY IMPLEMENTED` | Back these stores with Redis or PostgreSQL tables when scaling beyond 1 Uvicorn worker. |
+| **TD-02** | **Medium** | `app/core/security.py` & `app/db/models.py` | `user_roles` and `role_permissions` tables exist in DB, but runtime RBAC checks `User.role` string column only. | `PARTIALLY IMPLEMENTED` | Query `user_roles` + `role_permissions` in `resolve_request_user()` when fine-grained custom permissions are needed. |
+| **TD-03** | **Low** | `app/ingestion/` | Ingestion runs synchronously inside HTTP request; scanned image-only PDFs lack OCR; semantic embedding-based chunking is not implemented. | `NOT IMPLEMENTED` | Add Celery/Dramatiq worker queue and optional OCR engine (e.g., Tesseract) if large scanned PDFs become a requirement. |
+| **TD-04** | **Low** | `app/api/auth_routes.py` | Password reset generates hashed single-use token internally without external SMTP email dispatch. | `PARTIALLY IMPLEMENTED` | Integrate transactional email provider (SMTP/SES/SendGrid) via env config. |
+| **TD-05** | **Low** | `app/rag/routes.py` & `app/static/index.html` | `/api/v1/rag/ask` does not automatically persist UI Q&A turns to `conversations`/`messages` tables; UI chat history is browser-session only. | `PARTIALLY IMPLEMENTED` | Wire optional `conversation_id` persistence into `/ask` and load past conversations in Web Portal. |
+| **TD-06** | **Medium** | Workstation Environment | Docker Desktop & PostgreSQL client (`pg_dump`) are not installed on current Windows host, leaving container build and `backup_postgres.ps1` unverified locally. | `BLOCKED` | Run `docker compose --profile app up --build` and `backup_postgres.ps1`/`restore_postgres.ps1` on CI or Linux staging host. |

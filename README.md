@@ -1,21 +1,19 @@
 # Trustworthy Enterprise RAG Platform
 
 > **Nền tảng AI tri thức doanh nghiệp có kiểm chứng, bảo mật và đánh giá chất lượng**  
-> Kiến trúc: **Modular Monolith (Python 3.11+ / FastAPI / SQLAlchemy / PostgreSQL 16 + pgvector 768d / Gemini & Ollama)**  
-> Trạng thái kiểm chứng hiện tại: **181/181 Pytest PASS** (`python -m pytest -q`) · **Alembic `0006_rag_app_user_nobypassrls` (head)** trên Neon PostgreSQL (22 bảng `FORCE ROW LEVEL SECURITY`)
+> Kiến trúc: **Modular Monolith (Python 3.11+ / FastAPI / SQLAlchemy / PostgreSQL 16 + pgvector 768d / Gemini & Ollama)**
 
 ---
 
-## 1. Tổng quan hệ thống đang chạy
+## 1. Trạng thái hệ thống đã xác minh thực tế
 
-**Trustworthy Enterprise RAG Platform** là nền tảng quản trị và hỏi đáp tri thức doanh nghiệp theo kiến trúc **Evidence-first Answering**:
-
-- **Multi-Tenant & RBAC/ABAC Fail-Closed**: Cô lập dữ liệu theo `tenant_id` (PostgreSQL RLS + kiểm tra quyền ở Backend trước khi truy xuất và trước khi đưa ngữ cảnh vào LLM). Hỗ trợ `super_admin`, `org_admin`, `department_manager`, `employee`, `viewer`, `auditor`.
-- **Hardened Ingestion 12 bước**: Streaming upload 64KB (`413` sớm), kiểm tra magic bytes, chặn file thực thi, chống zip-bomb/zip-slip, hỗ trợ `.txt`, `.md`, `.html`, `.csv`, `.pdf`, `.docx`, `.xlsx` (`openpyxl`), chuẩn hóa Unicode NFC tiếng Việt, và chunking `fixed` / `recursive` / `structure_aware`.
-- **Swappable AI & Embedding Engineering**: Hỗ trợ chuyển đổi giữa **Gemini Free API** (`gemini-embedding-001` 768d, `gemini-3.5-flash-lite`) và **Ollama Local** (`nomic-embed-text`, `qwen2.5:7b`), kèm batching, LRU cache, rate limiter, cost guard, retry, circuit breaker, và re-embedding có phiên bản.
-- **Hybrid Retrieval + Reranking**: Kết hợp Vector Cosine (`pgvector` HNSW) + PostgreSQL Full-Text Search (`tsvector` + `GIN`) + `pg_trgm` + tiếng Việt không dấu qua **RRF**, tinh chỉnh bằng `LexicalPhraseReranker`.
-- **Evidence-first & Anti-Hallucination**: Bọc dữ liệu tài liệu như `<untrusted_document_evidence>`, chống Prompt Injection, kiểm chứng trích dẫn nguyên văn (`start_position`–`end_position`), phát hiện mâu thuẫn đa nguồn, và từ chối (`insufficient_evidence`) khi thiếu bằng chứng.
-- **Evaluation & Observability**: 29 chỉ số đánh giá (Retrieval, Answer, Performance, Security), Evaluation Dashboard theo dõi suy giảm, PII-safe JSON logging, `X-Request-ID`/`X-Correlation-ID`, `/metrics`, và Web Portal 15 màn hình tại `/`.
+- **Kiểm thử tự động**: `python -m pytest -q` → **`181 passed`** (Unit, Integration, Security, E2E, Edge, Property, Load).
+- **Database & RLS thực tế (Neon PostgreSQL 16 + pgvector)**:
+  - Đã áp dụng 6 migrations (`0001` → `0006_rag_app_user_nobypassrls`).
+  - `/health/ready` trả `200` (`reachable: True`, `pgvector: True`); ở `staging`/`production` trả `503 not_ready` nếu thiếu DB.
+  - `python scripts/verify_rls_isolation.py` xác nhận **22 bảng bật `FORCE ROW LEVEL SECURITY`**, role `rag_app_user` (`NOBYPASSRLS`) cô lập tuyệt đối dữ liệu giữa các tenant (`OTHER_TENANT(docs=0, chunks=0)`).
+- **Live E2E (`Neon + pgvector + Gemini API`)**: `POST /api/v1/rag/ask` (`use_db=true`) trả `200`, `status="verified"`, `verification_ratio=1.0`.
+- **Giới hạn đã công khai**: Xem đầy đủ 8 giới hạn thực tế tại [`docs/Known_Limitations.md`](docs/Known_Limitations.md) (bao gồm việc Docker build & `pg_dump` chưa chạy trên máy trạm Windows không cài Docker/PG client).
 
 ---
 
@@ -28,38 +26,32 @@ Copy-Item .env.example .env
 pip install -r requirements.txt
 python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
-- **Web Portal (15 màn hình):** `http://127.0.0.1:8000/`
+- **Web Portal (15 màn hình + Session Chat History):** `http://127.0.0.1:8000/`
 - **Swagger API Docs:** `http://127.0.0.1:8000/docs`
-- **Kiểm tra toàn bộ Test & Production Hygiene:**
+- **Chạy kiểm thử & hygiene:**
 ```powershell
 python -m pytest -q
 python scripts/verify_production_readiness.py
 ```
 
-### Chạy với Docker Compose (PostgreSQL + pgvector + Migrate + API)
-```powershell
-docker compose --profile app up --build
-```
-
 ---
 
-## 3. Bộ tài liệu bàn giao kỹ thuật (Engineering Handover)
+## 3. Tài liệu kỹ thuật hệ thống & Hồ sơ thực tập
 
+### Tài liệu hệ thống hiện hành (`docs/`)
 | Tài liệu | Nội dung chính |
 |---|---|
-| [`docs/Architecture.md`](docs/Architecture.md) | Kiến trúc Modular Monolith & sơ đồ Mermaid System Architecture |
-| [`docs/Data_Flow.md`](docs/Data_Flow.md) | Luồng Ingestion 12 bước & Hybrid Retrieval (Mermaid) |
-| [`docs/Database_Schema.md`](docs/Database_Schema.md) | Thiết kế 23 bảng PostgreSQL + pgvector & sơ đồ Database ERD (Mermaid) |
+| [`docs/full_codebase_audit.md`](docs/full_codebase_audit.md) | Kiểm toán codebase đồng bộ theo mã nguồn hiện tại |
+| [`docs/module_map.md`](docs/module_map.md) | Bản đồ toàn bộ module `app/`, `alembic/`, `scripts/`, `tests/` |
+| [`docs/Architecture.md`](docs/Architecture.md) & [`docs/Data_Flow.md`](docs/Data_Flow.md) | Kiến trúc hệ thống & luồng Ingestion/Retrieval (Mermaid) |
+| [`docs/Database_Schema.md`](docs/Database_Schema.md) | Thiết kế 23 bảng PostgreSQL + pgvector & Database ERD (Mermaid) |
 | [`docs/API_Documentation.md`](docs/API_Documentation.md) | Đặc tả toàn bộ REST API endpoints |
-| [`docs/Security_Architecture.md`](docs/Security_Architecture.md) | Auth, RBAC, Multi-tenancy & sơ đồ Security Boundaries (Mermaid) |
-| [`docs/Threat_Model.md`](docs/Threat_Model.md) | Phân tích mối đe dọa STRIDE & OWASP Top 10 / LLM Top 10 |
-| [`docs/RAG_Evaluation_Methodology.md`](docs/RAG_Evaluation_Methodology.md) | 29 chỉ số đánh giá, 8 nhóm dataset & sơ đồ Evaluation Pipeline (Mermaid) |
-| [`docs/Testing_Guide.md`](docs/Testing_Guide.md) | Hướng dẫn chạy Unit, Integration, E2E, Edge, Property & Load Test |
-| [`docs/Deployment_Guide.md`](docs/Deployment_Guide.md) | Triển khai 4 môi trường, Docker, CI/CD & Scanning |
-| [`docs/Backup_and_Recovery_Guide.md`](docs/Backup_and_Recovery_Guide.md) | Quy trình Backup, Restore & Disaster Recovery |
-| [`docs/Environment_Variables.md`](docs/Environment_Variables.md) | Danh mục đầy đủ biến môi trường `.env` |
-| [`docs/Troubleshooting.md`](docs/Troubleshooting.md) | Hướng dẫn xử lý sự cố thường gặp |
-| [`docs/Known_Limitations.md`](docs/Known_Limitations.md) | Giới hạn hiện tại của hệ thống (trung thực 100%) |
-| [`docs/ADR.md`](docs/ADR.md) | Các quyết định kiến trúc (Architecture Decision Records) |
+| [`docs/Security_Architecture.md`](docs/Security_Architecture.md), [`docs/security_audit_phase8.md`](docs/security_audit_phase8.md) & [`docs/Threat_Model.md`](docs/Threat_Model.md) | Kiến trúc bảo mật, các bản vá P0/P1/P2 & Threat Model |
+| [`docs/RAG_Evaluation_Methodology.md`](docs/RAG_Evaluation_Methodology.md) & [`docs/AI_Evaluation_Report.md`](docs/AI_Evaluation_Report.md) | 29 chỉ số đánh giá, đối chiếu implementation & phân tích failure cases |
+| [`docs/Testing_Guide.md`](docs/Testing_Guide.md) & [`docs/Test_Reports.md`](docs/Test_Reports.md) | Hướng dẫn chạy kiểm thử & báo cáo kết quả thực tế |
+| [`docs/Deployment_Guide.md`](docs/Deployment_Guide.md) & [`docs/Backup_and_Recovery_Guide.md`](docs/Backup_and_Recovery_Guide.md) | Hướng dẫn triển khai 4 môi trường, CI/CD & Backup/Restore |
+| [`docs/Environment_Variables.md`](docs/Environment_Variables.md), [`docs/Troubleshooting.md`](docs/Troubleshooting.md), [`docs/Known_Limitations.md`](docs/Known_Limitations.md) & [`docs/ADR.md`](docs/ADR.md) | Biến môi trường, xử lý sự cố, giới hạn công khai & ADR |
 
-> **Hồ sơ học tập Tuần 1 & Tuần 2**: Lưu nguyên trạng tại [`reports/week_01/`](reports/week_01/), [`reports/week_02/`](reports/week_02/) và nhánh `week-02-submission`.
+### Hồ sơ thực tập lịch sử (Giữ nguyên trạng, không chỉnh sửa)
+- **Tuần 1**: [`reports/week_01/`](reports/week_01/) · [`docs/week1_ai_verification.md`](docs/week1_ai_verification.md) · [`docs/week1_scope.md`](docs/week1_scope.md)
+- **Tuần 2**: [`reports/week_02/`](reports/week_02/) · [`docs/week2/`](docs/week2/) · nhánh `week-02-submission`

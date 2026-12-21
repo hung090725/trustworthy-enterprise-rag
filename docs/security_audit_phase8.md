@@ -1,34 +1,20 @@
-# Báo cáo Kiểm định Bảo mật & Tạo câu trả lời có kiểm chứng (Giai đoạn 7 & 8)
+# Báo cáo Kiểm định Bảo mật Xuyên suốt (Security Audit — Phase 8+)
 
-> **Lưu ý tuân thủ chuẩn**: Tài liệu này đối chiếu kiến trúc hệ thống với các hướng dẫn kỹ thuật của **OWASP ASVS**, **OWASP API Security Top 10**, **OWASP Top 10 for LLM Applications** và **NIST AI RMF** làm cơ sở thiết kế và kiểm thử; **không tự tuyên bố đạt chứng nhận chính thức** từ các tổ chức này.
+> **Lưu ý tuân thủ chuẩn**: Tài liệu đối chiếu kỹ thuật với OWASP ASVS, OWASP API Security Top 10, OWASP Top 10 for LLM Applications và NIST AI RMF; **không tự tuyên bố đạt chứng nhận chính thức**.
 
-## 1. Grounded Generation & Chống Hallucination (Giai đoạn 7)
+## 1. Các phát hiện P0 / P1 / P2 đã xử lý & xác minh
 
-- **Pipeline chuẩn**: `User Query → Authentication → Authorization → Query Processing → Retrieval → Reranking → Context Validation (PI Sanitization) → LLM Generation → Citation Validation → Evidence Verification (Contradiction & Provenance) → Final Response`.
-- **Citation Provenance**: Mỗi `CitationVerification` gắn đầy đủ `document_id`, `document_version_id`, `evidence_id` (chunk_id), `source_file`, `source_location`, `start_position`, `end_position`, `quote`, `evidence_type` (`direct_evidence`).
-- **Chống Hallucination**:
-  - Xác minh trích dẫn nguyên văn (`_find_quote_span`) + chặn citation ngoài context (`cited_evidence_not_in_authorized_context`).
-  - Phát hiện mâu thuẫn số liệu đa nguồn (`detect_evidence_contradictions`) và gắn cờ `has_contradiction`.
-  - Cơ chế từ chối (`insufficient_evidence`) khi không có bằng chứng hoặc phát hiện Prompt Injection.
-  - 5 chỉ số độc lập (`app/evaluation/groundedness.py`): `citation_correctness`, `citation_completeness`, `faithfulness`, `answer_relevance`, `answer_correctness` (không phụ thuộc 1 điểm LLM-as-a-judge duy nhất).
+| Mã | Mức độ | Phát hiện | Khắc phục đã triển khai & kiểm chứng |
+|---|---|---|---|
+| **4.1** | **Critical (P0)** | Các endpoint `/upload`, `/file`, `/text`, `/documents` chưa bắt buộc xác thực & `/upload` tự tạo `Tenant` từ `tenant_slug` client gửi | Bắt buộc `Depends(resolve_request_user)` + `_enforce_ingestion_write_policy()` (chặn anonymous `401`, chặn `viewer`/`auditor` `403`, chặn upload `confidential`/`restricted` chéo phòng ban `403`); lấy `tenant_id` từ JWT khi `AUTH_ENABLED=true`, chặn cross-tenant `403`; bỏ auto-create tenant (tách sang `POST /api/v1/admin/organizations` cho `super_admin`). Test: `test_anonymous_unauthorized_and_cross_tenant_ingestion_blocked`. |
+| **4.2** | **Critical (P0)** | Các bảng lõi từ `0001` chưa có RLS, thiếu `FORCE ROW LEVEL SECURITY`, và owner Neon (`neondb_owner`) có `rolbypassrls=True` | Tạo `0005_complete_rls_and_force.py` (`FORCE ROW LEVEL SECURITY` + policy `USING`/`WITH CHECK` trên tổng **22 bảng**) và `0006_rag_app_user_nobypassrls.py` (role `rag_app_user` `NOBYPASSRLS`); `set_tenant_context()` chuyển `SET LOCAL ROLE rag_app_user` và `reset_tenant_context()` thực thi `RESET ROLE`. Kiểm chứng trực tiếp Neon: `OTHER_TENANT(docs=0, chunks=0)` vs `OWN_TENANT(docs=5, chunks=24)`. |
+| **4.3** | **High (P1)** | `/health/ready` trả `ready` ngay cả khi thiếu `DATABASE_URL` | Sửa `main.py`: `staging`/`production` trả **`503 not_ready`** nếu thiếu DB/pgvector; `development`/`testing` không có DB trả **`200 demo_ready`**. |
+| **4.4** | **High (P1)** | CI cho phép bỏ qua lỗ hổng (`pip-audit ... \|\| true` và Trivy `exit-code: "0"`) | Gỡ `\|\| true`, đặt `exit-code: "1"` trên Trivy `CRITICAL,HIGH`, bổ sung `.trivyignore` theo quy trình phê duyệt có ngày hết hạn. |
+| **4.5** | **Medium (P2)** | Chi phí embedding gán `0.0` tĩnh | Tách `api_cost_usd` + `infra_cost_usd` theo provider, model version, `workload_type`, và env overrides trong `app/ai/embedding_service.py`. |
+| **4.6** | **Medium (P2)** | CORS thiếu `DELETE` | Cập nhật `allow_methods=["GET", "POST", "DELETE", "OPTIONS"]` trong `main.py` kèm test preflight `OPTIONS`. |
 
-## 2. Kiểm định Bảo mật Xuyên suốt (Giai đoạn 8)
+## 2. Tổng hợp kiểm soát bảo mật theo tầng
 
-| Nhóm kiểm soát | Biện pháp đã triển khai & kiểm chứng | Tệp nguồn |
-|---|---|---|
-| **Authentication** | `scrypt` + random 16B salt + `hmac.compare_digest`; Access & Refresh JWT (`jti`, `iss`, `aud`, `exp`); Refresh rotation (`rotate_refresh_token`) + `TokenRevocationStore`; Brute-force `LoginProtectionGuard` (khóa sau 5 lần sai) | `app/core/security.py`, `app/api/auth_routes.py` |
-| **Authorization (RBAC/ABAC)** | 5+ vai trò (`super_admin`, `org_admin`, `department_manager`, `employee`, `viewer` + legacy `admin`/`editor`/`auditor`); fail-closed `can_access_document()` kiểm tra tại backend trước mọi retrieval/LLM | `app/core/security.py`, `app/retrieval/hybrid.py` |
-| **Multi-tenancy & DB** | Ranh giới `tenant_id` bắt buộc; PostgreSQL RLS (`0001`–`0003`); `reset_tenant_context()` trong `get_db()` `finally:` chống rò rỉ context qua connection pool; parameterized SQL (`text(...)`) | `app/db/session.py`, `app/db/repository.py` |
-| **Upload & API Security** | Streaming 64KB + 413; magic-byte & zip-bomb guard; `sanitize_filename()`; `_resolve_safe_document_path()`; CSP, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, Global 10MB limit, CORS tắt wildcard | `app/ingestion/security_scan.py`, `app/api/routes.py`, `main.py` |
-| **LLM Security** | Xem tài liệu là `<untrusted_document_evidence>`; `contains_prompt_injection()` + `sanitize_untrusted_evidence()`; `redact_sensitive_output()` lọc `AIza...`, `Bearer ...`, `postgresql://...` | `app/rag/evidence_first.py` |
-| **Secrets & Data Protection** | `.env` nằm trong `.gitignore`; `.env.example` chỉ chứa mẫu rỗng; fail-fast config validation; tài liệu hóa **Rotation / Least-Privilege DB / Retention / Incident Response** bên dưới | `app/core/config.py`, `.gitignore` |
-
-## 3. Quy trình Vận hành Bảo mật (Secrets Rotation, DB Least-Privilege & Incident Response)
-
-1. **Secrets Rotation**:
-   - `JWT_SECRET_KEY`: xoay vòng định kỳ 90 ngày (tạo chuỗi ngẫu nhiên >= 32 bytes), thu hồi refresh token cũ.
-   - `GEMINI_API_KEY` & `DATABASE_URL`: xoay vòng ngay nếu nghi ngờ lộ; cập nhật `.env` trên máy chủ và khởi động lại worker.
-2. **PostgreSQL Least-Privilege & TLS**:
-   - Tài khoản runtime của ứng dụng chỉ cấp `SELECT, INSERT, UPDATE, DELETE` trên schema ứng dụng (không dùng `postgres` superuser); kết nối cloud dùng `sslmode=require`.
-3. **Data Retention & Incident Response**:
-   - Hỗ trợ soft-delete (`deleted_at`) và xóa vĩnh viễn theo `tenant_id`; khi phát hiện sự cố bảo mật, thu hồi token (`POST /api/v1/auth/logout`), kiểm tra bảng `audit_logs` theo `request_id` và xoay vòng khóa.
+- **Authentication**: `scrypt` + random 16B salt, Access & Refresh JWT (`jti`, `iss`, `aud`, `exp`), `rotate_refresh_token()`, `TokenRevocationStore`, `SessionRegistry`, `PasswordResetStore`, `LoginProtectionGuard` (khóa sau 5 lần sai).
+- **Authorization & Multi-tenancy**: RBAC 6+ roles, `can_access_document()` fail-closed, PostgreSQL RLS + `FORCE` + `rag_app_user` (`NOBYPASSRLS`), `reset_tenant_context()` trên pool.
+- **Upload, API & LLM Security**: Streaming 64KB (`413`), magic-byte & zip-bomb/zip-slip guard, `sanitize_filename()`, `_resolve_safe_document_path()`, `validate_external_url()` (SSRF), `<untrusted_document_evidence>`, `contains_prompt_injection()`, `redact_sensitive_output()`, `mask_pii()`, `CSP`/`X-Frame-Options`/`no-store`.

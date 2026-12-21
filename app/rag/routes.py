@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from app.ai.ollama_client import LLMProvider
 from app.api.schemas import ErrorResponse
 from app.core.security import AuthenticatedUser
+from app.evaluation.regression import run_regression_suite
 from app.rag.evidence_first import (
     ClaimDraft,
     EvidenceFirstResult,
@@ -73,6 +74,15 @@ def verify_claims_endpoint(payload: VerifyClaimsRequest) -> VerifyClaimsResponse
     verified, rejected = verify_claims_against_evidence(drafts, candidates)
     result = _compose_result(payload.question, verified, rejected)
     return VerifyClaimsResponse(**_result_fields(result))
+
+
+@router.get(
+    "/eval/summary",
+    summary="Run deterministic golden evaluation regression summary",
+)
+def eval_summary_endpoint() -> dict[str, object]:
+    """Return quantitative retrieval & abstention metrics on the golden dataset."""
+    return run_regression_suite().to_dict()
 
 
 @router.get(

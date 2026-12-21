@@ -1,0 +1,15 @@
+QUY TRÌNH TUYỂN DỤNG, THỬ VIỆC VÀ ONBOARDING — PHÒNG NHÂN SỰ (HR CONFIDENTIAL)
+
+1. Quy trình tuyển dụng và phê duyệt định biên
+- Mọi yêu cầu tuyển dụng mới phải được Trưởng bộ phận gửi phiếu đề xuất (Headcount Request) lên phòng Nhân sự (HR) trước tối thiểu 30 ngày.
+- Quy trình phỏng vấn gồm 3 vòng: Sàng lọc hồ sơ bởi HR, Phỏng vấn chuyên môn với Trưởng nhóm kỹ thuật/nghiệp vụ, và Phỏng vấn văn hóa với Giám đốc bộ phận.
+- Thư mời nhận việc (Offer Letter) chỉ có hiệu lực khi có chữ ký số của Trưởng phòng Nhân sự và Giám đốc điều hành.
+
+2. Thời gian thử việc và chế độ đãi ngộ
+- Thời gian thử việc tiêu chuẩn là 60 ngày đối với vị trí chuyên viên/kỹ sư và 30 ngày đối với vị trí thực tập sinh.
+- Trong thời gian thử việc, nhân viên được hưởng tối thiểu 85% mức lương chính thức và chưa áp dụng quỹ 12 ngày nghỉ phép năm có hưởng lương.
+- Đánh giá kết thúc thử việc được thực hiện vào ngày làm việc thứ 50 dựa trên KPI chuyên môn và mức độ tuân thủ quy định bảo mật thông tin.
+
+3. Danh mục Onboarding ngày đầu tiên
+- Phòng IT cấp phát máy tính công ty, tài khoản Email doanh nghiệp và kích hoạt MFA trong ngày đầu nhận việc.
+- Phòng HR hướng dẫn ký hợp đồng, cam kết bảo mật thông tin (NDA) và kích hoạt quyền truy cập tài liệu nội bộ theo đúng phòng ban.

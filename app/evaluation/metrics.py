@@ -156,6 +156,19 @@ def load_golden_dataset(path: Path) -> list[GoldenQACase]:
     return cases
 
 
+def _infer_mock_rbac_metadata(filename: str) -> tuple[str, str | None, tuple[tuple[str, str, str], ...]]:
+    low = filename.lower()
+    if "_hr" in low:
+        return "confidential", "hr", (("department", "hr", "read"),)
+    if "_sales" in low:
+        return "confidential", "sales", (("department", "sales", "read"),)
+    if "_tai_chinh" in low or "_finance" in low:
+        return "restricted", "finance", (("department", "finance", "read"),)
+    if "_devops" in low or "_it" in low:
+        return "internal", "it", ()
+    return "internal", None, ()
+
+
 def build_mock_corpus_candidates(
     data_dir: Path,
     *,
@@ -163,14 +176,16 @@ def build_mock_corpus_candidates(
     chunk_size: int = 500,
     chunk_overlap: int = 100,
 ) -> list[EvidenceCandidate]:
-    """Ingest real .txt files from data_dir using IngestionPipeline into EvidenceCandidates."""
+    """Ingest all supported files from data_dir into EvidenceCandidates with RBAC metadata."""
     pipeline = IngestionPipeline()
     candidates: list[EvidenceCandidate] = []
     resolved_dir = data_dir.resolve()
+    supported_exts = {".txt", ".md", ".html", ".htm", ".csv", ".pdf", ".docx", ".xlsx"}
 
-    for txt_path in sorted(resolved_dir.glob("*.txt")):
+    for doc_path in sorted(p for p in resolved_dir.iterdir() if p.is_file() and p.suffix.lower() in supported_exts):
+        classification, department, grants = _infer_mock_rbac_metadata(doc_path.name)
         ingested = pipeline.process_file(
-            txt_path,
+            doc_path,
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap,
             allowed_dir=resolved_dir,
@@ -186,7 +201,9 @@ def build_mock_corpus_candidates(
                     content=chunk.content,
                     start_position=chunk.start_position,
                     end_position=chunk.end_position,
-                    classification="internal",
+                    classification=classification,
+                    department=department,
+                    grants=grants,
                 )
             )
     return candidates

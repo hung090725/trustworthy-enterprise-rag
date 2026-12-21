@@ -1,0 +1,17 @@
+CHÍNH SÁCH BẢO MẬT VÀ AN TOÀN THÔNG TIN — ABC CORPORATION (Cập nhật 2026)
+
+1. Nguyên tắc phân loại dữ liệu (Data Classification)
+- Public: Tài liệu công khai cho khách hàng và đối tác (brochure, thông cáo báo chí).
+- Internal: Tài liệu nghiệp vụ dùng chung toàn công ty (quy trình làm việc, hướng dẫn hệ thống).
+- Confidential: Tài liệu giới hạn theo phòng ban (hồ sơ nhân sự HR, bảng hoa hồng Sales, hợp đồng khách hàng). Chỉ nhân sự thuộc phòng ban sở hữu hoặc người được cấp quyền tường minh mới được truy xuất.
+- Restricted: Tài liệu mật cấp cao (ngân sách tài chính, khóa mã hóa, báo cáo kiểm toán). Yêu cầu phê duyệt từ Quản trị viên hoặc Giám đốc bộ phận.
+
+2. Quy định xác thực và thiết bị
+- Mật khẩu tài khoản nội bộ có độ dài tối thiểu 12 ký tự, bao gồm chữ hoa, chữ thường, chữ số và ký tự đặc biệt.
+- Bắt buộc bật xác thực đa yếu tố (MFA) cho toàn bộ tài khoản Email, VPN và cổng Tri thức AI doanh nghiệp.
+- Khi làm việc từ xa, nhân viên bắt buộc kết nối qua VPN công ty; nghiêm cấm sử dụng Wi-Fi công cộng không mã hóa để truy cập dữ liệu Confidential hoặc Restricted.
+
+3. Quy định sử dụng AI nội bộ và phòng chống rò rỉ dữ liệu
+- Nghiêm cấm đưa mã nguồn, khóa API, mật khẩu, thông tin khách hàng (CCCD, số điện thoại, email cá nhân) hoặc tài liệu Confidential/Restricted lên các công cụ AI công cộng bên ngoài.
+- Mọi truy vấn trên Nền tảng AI Tri thức nội bộ đều được ghi nhận vào nhật ký kiểm toán (Audit Logs) kèm Request ID để phục vụ truy vết bảo mật.
+- Khi phát hiện dấu hiệu rò rỉ dữ liệu hoặc tấn công Prompt Injection, nhân viên phải báo ngay cho bộ phận An toàn thông tin qua email sec-demo@abc-corp.example.com trong vòng 15 phút.

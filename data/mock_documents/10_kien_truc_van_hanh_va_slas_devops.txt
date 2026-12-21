@@ -1,0 +1,14 @@
+KIẾN TRÚC VẬN HÀNH, SAO LƯU VÀ SLA HẠ TẦNG — PHÒNG CÔNG NGHỆ THÔNG TIN (IT INTERNAL)
+
+1. Hạ tầng lưu trữ và Cơ sở dữ liệu
+- Hệ thống tri thức nội bộ sử dụng PostgreSQL 16 kết hợp extension pgvector (768 chiều) để quản lý đồng thời dữ liệu nghiệp vụ, nhật ký kiểm toán và chỉ mục vector HNSW.
+- Mọi bảng dữ liệu nhạy cảm đều bật Row-Level Security (FORCE RLS) và thực thi dưới tài khoản ứng dụng không có quyền bỏ qua RLS (NOBYPASSRLS).
+
+2. Mục tiêu Khôi phục Sau sự cố (RPO / RTO)
+- RPO (Recovery Point Objective): Tối đa 15 phút nhờ cơ chế Point-in-Time Recovery (PITR) và sao lưu định kỳ tự động.
+- RTO (Recovery Time Objective): Tối đa 60 phút cho môi trường dịch vụ cốt lõi (API Gateway và PostgreSQL).
+- Sau mỗi lần khôi phục dữ liệu hoặc nâng cấp migration Alembic, kỹ sư trực vận hành phải kiểm tra endpoint /health/ready trả về trạng thái ready và chạy kiểm thử cô lập tenant trước khi mở lại truy cập cho người dùng.
+
+3. Quy trình giám sát và xử lý suy giảm chất lượng AI
+- Khi Circuit Breaker của nhà cung cấp AI chuyển sang trạng thái OPEN do lỗi liên tiếp, hệ thống tự động ngắt nhanh với mã 503 để tránh treo kết nối.
+- Bộ đánh giá chất lượng Golden QA được chạy kiểm tra định kỳ trước mỗi đợt phát hành; mọi thay đổi làm giảm Recall@3 dưới 0.70 hoặc Abstention Accuracy dưới 0.80 đều bị chặn phát hành.

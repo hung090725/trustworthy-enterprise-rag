@@ -1,0 +1,6 @@
+# Approved Container Vulnerability Exceptions
+# Quy trình phê duyệt ngoại lệ bắt buộc:
+# 1. Chỉ thêm CVE ID khi đã xác minh không có bản vá khả dụng hoặc không ảnh hưởng runtime.
+# 2. Mọi dòng ngoại lệ PHẢI kèm comment ghi: CVE-ID | Lý do kỹ thuật | Người phê duyệt | Ngày hết hạn (YYYY-MM-DD).
+# Ví dụ:
+# CVE-2025-XXXXX  # Not reachable in FastAPI runtime | Approved by Security Lead | Expires: 2027-01-31

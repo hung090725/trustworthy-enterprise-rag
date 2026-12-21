@@ -35,18 +35,19 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-      - name: Dependency integrity & vulnerability audit
+      - name: Dependency integrity & vulnerability audit (fail on CVE)
         run: |
           pip install -r requirements.txt pip-audit
           pip check
-          pip-audit -r requirements.txt --desc || true
+          pip-audit -r requirements.txt --desc
       - name: Build Docker image
         run: docker build -t trustworthy-rag:ci .
-      - name: Scan Docker image for HIGH/CRITICAL vulnerabilities (Trivy)
+      - name: Scan Docker image for HIGH/CRITICAL vulnerabilities (Trivy blocking)
         uses: aquasecurity/trivy-action@0.28.0
         with:
           image-ref: trustworthy-rag:ci
           format: table
-          exit-code: "0"
+          exit-code: "1"
           ignore-unfixed: true
+          trivyignores: .trivyignore
           severity: CRITICAL,HIGH

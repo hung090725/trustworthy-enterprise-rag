@@ -5,6 +5,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import hashlib
 import math
+import os
 import threading
 import time
 from typing import Any
@@ -18,13 +19,70 @@ from app.db.models import ChunkEmbedding, DocumentChunk
 from app.db.vector_utils import validate_vector_payload
 
 
-# Approximate USD cost per 1M input tokens (0.0 for local Ollama or Free Tier quota).
-_MODEL_PRICE_PER_1M_TOKENS: dict[str, float] = {
-    "gemini-embedding-001": 0.0,
-    "text-embedding-004": 0.0,
-    "nomic-embed-text": 0.0,
-    "mxbai-embed-large": 0.0,
-}
+@dataclass(frozen=True)
+class EmbeddingPricingRule:
+    """Versioned, workload-aware pricing rule separating API usage cost from infra compute cost."""
+
+    provider: str
+    model_name: str
+    model_version: str
+    workload_type: str  # "online_query" | "batch_ingestion" | "reembedding"
+    effective_date: str
+    api_cost_per_1m_tokens_usd: float
+    infra_cost_per_1m_tokens_usd: float
+
+
+_DEFAULT_PRICING_RULES: tuple[EmbeddingPricingRule, ...] = (
+    EmbeddingPricingRule("gemini", "gemini-embedding-001", "v1", "online_query", "2026-01-01", 0.15, 0.01),
+    EmbeddingPricingRule("gemini", "gemini-embedding-001", "v1", "batch_ingestion", "2026-01-01", 0.075, 0.01),
+    EmbeddingPricingRule("gemini", "text-embedding-004", "v1", "online_query", "2026-01-01", 0.10, 0.01),
+    EmbeddingPricingRule("ollama", "nomic-embed-text", "v1", "online_query", "2026-01-01", 0.0, 0.025),
+    EmbeddingPricingRule("ollama", "mxbai-embed-large", "v1", "online_query", "2026-01-01", 0.0, 0.035),
+)
+
+
+def resolve_embedding_pricing(
+    *,
+    model_name: str,
+    model_version: str = "v1",
+    workload_type: str = "online_query",
+    provider_name: str | None = None,
+) -> EmbeddingPricingRule:
+    """Resolve pricing rule by provider, model, version, workload, and env overrides."""
+    inferred_provider = provider_name or ("ollama" if "nomic" in model_name or "mxbai" in model_name else "gemini")
+    env_api = os.getenv("EMBEDDING_API_COST_PER_1M_USD")
+    env_infra = os.getenv("EMBEDDING_INFRA_COST_PER_1M_USD")
+
+    matched: EmbeddingPricingRule | None = None
+    for rule in _DEFAULT_PRICING_RULES:
+        if rule.model_name == model_name and rule.model_version == model_version and rule.workload_type == workload_type:
+            matched = rule
+            break
+    if matched is None:
+        for rule in _DEFAULT_PRICING_RULES:
+            if rule.model_name == model_name:
+                matched = rule
+                break
+    if matched is None:
+        matched = EmbeddingPricingRule(
+            provider=inferred_provider,
+            model_name=model_name,
+            model_version=model_version,
+            workload_type=workload_type,
+            effective_date="2026-01-01",
+            api_cost_per_1m_tokens_usd=0.0 if inferred_provider == "ollama" else 0.15,
+            infra_cost_per_1m_tokens_usd=0.025 if inferred_provider == "ollama" else 0.01,
+        )
+
+    return EmbeddingPricingRule(
+        provider=matched.provider,
+        model_name=model_name,
+        model_version=model_version,
+        workload_type=workload_type,
+        effective_date=matched.effective_date,
+        api_cost_per_1m_tokens_usd=float(env_api) if env_api else matched.api_cost_per_1m_tokens_usd,
+        infra_cost_per_1m_tokens_usd=float(env_infra) if env_infra else matched.infra_cost_per_1m_tokens_usd,
+    )
 
 
 def estimate_token_count(text: str) -> int:
@@ -37,7 +95,7 @@ def estimate_token_count(text: str) -> int:
 
 @dataclass(frozen=True)
 class EmbeddingUsageStats:
-    """Cumulative telemetry for cost, cache efficiency, and quota control."""
+    """Cumulative telemetry for cost (API + infra), cache efficiency, and quota control."""
 
     total_requests: int
     cache_hits: int
@@ -45,6 +103,8 @@ class EmbeddingUsageStats:
     total_texts_embedded: int
     estimated_tokens: int
     estimated_cost_usd: float
+    api_cost_usd: float = 0.0
+    infra_cost_usd: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -59,6 +119,10 @@ class EmbeddingBatchResult:
     cache_misses: int
     estimated_tokens: int
     estimated_cost_usd: float
+    api_cost_usd: float = 0.0
+    infra_cost_usd: float = 0.0
+    workload_type: str = "online_query"
+    pricing_effective_date: str = "2026-01-01"
 
 
 class SlidingWindowRateLimiter:
@@ -113,6 +177,8 @@ class EmbeddingService:
         max_calls_per_minute: int = 60,
         max_tokens_per_call: int = 100_000,
         cost_per_1m_tokens_usd: float | None = None,
+        infra_cost_per_1m_tokens_usd: float | None = None,
+        workload_type: str = "online_query",
         rate_limiter: SlidingWindowRateLimiter | None = None,
     ) -> None:
         if expected_dimension <= 0:
@@ -131,10 +197,21 @@ class EmbeddingService:
         self.batch_size = batch_size
         self.cache_max_entries = cache_max_entries
         self.max_tokens_per_call = max_tokens_per_call
+        self.workload_type = workload_type
+        self.pricing_rule = resolve_embedding_pricing(
+            model_name=model_name,
+            model_version=model_version,
+            workload_type=workload_type,
+        )
         self.cost_per_1m_tokens_usd = (
             cost_per_1m_tokens_usd
             if cost_per_1m_tokens_usd is not None
-            else _MODEL_PRICE_PER_1M_TOKENS.get(model_name, 0.0)
+            else self.pricing_rule.api_cost_per_1m_tokens_usd
+        )
+        self.infra_cost_per_1m_tokens_usd = (
+            infra_cost_per_1m_tokens_usd
+            if infra_cost_per_1m_tokens_usd is not None
+            else self.pricing_rule.infra_cost_per_1m_tokens_usd
         )
         self._limiter = rate_limiter or SlidingWindowRateLimiter(max_calls_per_minute=max_calls_per_minute)
         self._cache: OrderedDict[str, list[float]] = OrderedDict()
@@ -144,6 +221,8 @@ class EmbeddingService:
         self._cache_misses = 0
         self._total_texts = 0
         self._total_tokens = 0
+        self._total_api_cost_usd = 0.0
+        self._total_infra_cost_usd = 0.0
         self._total_cost_usd = 0.0
 
     def _cache_key(self, text: str) -> str:
@@ -200,7 +279,9 @@ class EmbeddingService:
 
         misses = len(missing_texts)
         uncached_tokens = sum(estimate_token_count(t) for t in missing_texts)
-        call_cost = (uncached_tokens / 1_000_000.0) * self.cost_per_1m_tokens_usd
+        api_cost = (uncached_tokens / 1_000_000.0) * self.cost_per_1m_tokens_usd
+        infra_cost = (uncached_tokens / 1_000_000.0) * self.infra_cost_per_1m_tokens_usd
+        call_cost = api_cost + infra_cost
 
         # Process uncached items in bounded batches.
         fetched_vectors: list[list[float]] = []
@@ -230,6 +311,8 @@ class EmbeddingService:
             self._cache_misses += misses
             self._total_texts += len(items)
             self._total_tokens += uncached_tokens
+            self._total_api_cost_usd += api_cost
+            self._total_infra_cost_usd += infra_cost
             self._total_cost_usd += call_cost
 
         final_vectors = [v for v in resolved if v is not None]
@@ -242,6 +325,10 @@ class EmbeddingService:
             cache_misses=misses,
             estimated_tokens=uncached_tokens,
             estimated_cost_usd=round(call_cost, 8),
+            api_cost_usd=round(api_cost, 8),
+            infra_cost_usd=round(infra_cost, 8),
+            workload_type=self.workload_type,
+            pricing_effective_date=self.pricing_rule.effective_date,
         )
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
@@ -258,6 +345,8 @@ class EmbeddingService:
                 total_texts_embedded=self._total_texts,
                 estimated_tokens=self._total_tokens,
                 estimated_cost_usd=round(self._total_cost_usd, 8),
+                api_cost_usd=round(self._total_api_cost_usd, 8),
+                infra_cost_usd=round(self._total_infra_cost_usd, 8),
             )
 
 

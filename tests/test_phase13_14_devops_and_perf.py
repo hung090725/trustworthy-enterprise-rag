@@ -49,11 +49,53 @@ class TestPhase13DevOpsAndEnvironments:
         ci = (_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         assert "pytest" in ci
         assert "pip-audit" in ci
+        assert "|| true" not in ci
         assert "trivy-action" in ci
+        assert 'exit-code: "1"' in ci
+        assert (_ROOT / ".trivyignore").exists()
+
+    def test_cors_allows_delete_preflight_when_configured(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from fastapi.testclient import TestClient
+        from main import create_app
+
+        monkeypatch.setenv("ALLOWED_ORIGINS", "https://portal.abc.example")
+        client = TestClient(create_app())
+        pre = client.options(
+            "/api/v1/ingestion/documents/00000000-0000-0000-0000-000000000001",
+            headers={
+                "Origin": "https://portal.abc.example",
+                "Access-Control-Request-Method": "DELETE",
+            },
+        )
+        assert pre.status_code == 200
+        assert "DELETE" in pre.headers.get("access-control-allow-methods", "")
 
 
 class TestPhase14PerformanceAndCost:
-    """Validates token budget trimming preserves top-ranked chunks without exceeding budget."""
+    """Validates token budget trimming and API+infra embedding cost modeling."""
+
+    def test_embedding_cost_separates_api_and_infra_by_workload(self) -> None:
+        from app.ai.embedding_service import EmbeddingService
+
+        class _StubEmb:
+            def embed(self, texts):
+                return [[0.1] * 4 for _ in texts]
+
+        # Gemini batch_ingestion vs online_query
+        svc_online = EmbeddingService(_StubEmb(), model_name="gemini-embedding-001", expected_dimension=4, workload_type="online_query")
+        svc_batch = EmbeddingService(_StubEmb(), model_name="gemini-embedding-001", expected_dimension=4, workload_type="batch_ingestion")
+        r1 = svc_online.embed_with_metadata(["hello world test"])
+        r2 = svc_batch.embed_with_metadata(["hello world test"])
+        assert r1.api_cost_usd > r2.api_cost_usd
+        assert r1.infra_cost_usd > 0
+        assert r1.estimated_cost_usd == pytest.approx(r1.api_cost_usd + r1.infra_cost_usd)
+
+        # Ollama local model has api_cost_usd == 0.0 but infra_cost_usd > 0
+        svc_ollama = EmbeddingService(_StubEmb(), model_name="nomic-embed-text", expected_dimension=4)
+        r_ol = svc_ollama.embed_with_metadata(["hello world test"])
+        assert r_ol.api_cost_usd == 0.0
+        assert r_ol.infra_cost_usd > 0.0
+        assert r_ol.estimated_cost_usd > 0.0
 
     def test_trim_evidence_to_token_budget_bounds_context(self) -> None:
         chunks = [

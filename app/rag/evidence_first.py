@@ -108,6 +108,7 @@ class EvidenceFirstResult:
     has_contradiction: bool = False
     contradiction_note: str | None = None
     source_count: int = 0
+    omitted_evidence_count: int = 0
 
 
 def _normalize_for_match(text: str) -> str:
@@ -179,22 +180,50 @@ def detect_evidence_contradictions(verified_claims: Sequence[CitationVerificatio
     return True, "Phát hiện thông tin có thể mâu thuẫn giữa các nguồn: " + "; ".join(conflicts)
 
 
+def deduplicate_evidence_candidates(evidence: Sequence[EvidenceCandidate]) -> list[EvidenceCandidate]:
+    """Eliminate duplicate or near-identical chunks while preserving rank order and source diversity."""
+    seen_ids: set[str] = set()
+    seen_content: set[tuple[str, str]] = set()
+    unique: list[EvidenceCandidate] = []
+    for item in evidence:
+        norm_text = _normalize_for_match(item.content)
+        content_key = (item.source_file, norm_text)
+        if item.evidence_id in seen_ids or content_key in seen_content:
+            continue
+        seen_ids.add(item.evidence_id)
+        seen_content.add(content_key)
+        unique.append(item)
+    return unique
+
+
+def select_evidence_within_budget(
+    evidence: Sequence[EvidenceCandidate],
+    *,
+    max_context_tokens: int = 2500,
+) -> tuple[list[EvidenceCandidate], int]:
+    """Deduplicate and select evidence within max_context_tokens, returning (selected, omitted_count)."""
+    if max_context_tokens <= 0:
+        return [], len(evidence)
+    deduped = deduplicate_evidence_candidates(evidence)
+    selected: list[EvidenceCandidate] = []
+    used_tokens = 0
+    for item in deduped:
+        tok = estimate_token_count(item.content) + 12  # account for wrapper header tokens
+        if selected and (used_tokens + tok) > max_context_tokens:
+            break
+        selected.append(item)
+        used_tokens += tok
+    omitted_count = max(0, len(deduped) - len(selected))
+    return selected, omitted_count
+
+
 def trim_evidence_to_token_budget(
     evidence: Sequence[EvidenceCandidate],
     *,
     max_context_tokens: int = 2500,
 ) -> list[EvidenceCandidate]:
     """Keep highest-ranked authorized evidence within max_context_tokens to bound LLM cost & latency."""
-    if max_context_tokens <= 0:
-        return []
-    selected: list[EvidenceCandidate] = []
-    used_tokens = 0
-    for item in evidence:
-        tok = estimate_token_count(item.content) + 12  # account for wrapper header tokens
-        if selected and (used_tokens + tok) > max_context_tokens:
-            break
-        selected.append(item)
-        used_tokens += tok
+    selected, _omitted = select_evidence_within_budget(evidence, max_context_tokens=max_context_tokens)
     return selected
 
 
@@ -318,6 +347,8 @@ def _compose_result(
     question: str,
     verified: list[CitationVerification],
     rejected: list[CitationVerification],
+    *,
+    omitted_evidence_count: int = 0,
 ) -> EvidenceFirstResult:
     total = len(verified) + len(rejected)
     if not verified:
@@ -331,6 +362,7 @@ def _compose_result(
             has_contradiction=False,
             contradiction_note=None,
             source_count=0,
+            omitted_evidence_count=omitted_evidence_count,
         )
 
     has_contradiction, contradiction_note = detect_evidence_contradictions(verified)
@@ -341,6 +373,8 @@ def _compose_result(
     ]
     if has_contradiction and contradiction_note:
         answer_lines.append(f"[Cảnh báo mâu thuẫn] {contradiction_note}")
+    if omitted_evidence_count > 0:
+        answer_lines.append(f"[Lưu ý ngữ cảnh] Đã lược bớt {omitted_evidence_count} đoạn bằng chứng do giới hạn token.")
 
     ratio = round(len(verified) / total, 4) if total > 0 else 0.0
     status = "verified" if not rejected else "partially_verified"
@@ -354,6 +388,7 @@ def _compose_result(
         has_contradiction=has_contradiction,
         contradiction_note=contradiction_note,
         source_count=len(unique_sources),
+        omitted_evidence_count=omitted_evidence_count,
     )
 
 
@@ -362,6 +397,7 @@ def answer_with_evidence_verification(
     question: str,
     evidence: Sequence[EvidenceCandidate],
     llm: LLMProvider,
+    max_context_tokens: int = 2500,
 ) -> EvidenceFirstResult:
     """Run full Evidence-first pipeline: guard injection, abstain if empty, generate JSON claims, verify citations."""
     if not question.strip():
@@ -381,8 +417,11 @@ def answer_with_evidence_verification(
     if not evidence:
         return _compose_result(question, [], [])
 
-    prompt = build_evidence_first_prompt(question, evidence)
+    selected_evidence, omitted_count = select_evidence_within_budget(
+        evidence, max_context_tokens=max_context_tokens
+    )
+    prompt = build_evidence_first_prompt(question, selected_evidence, max_context_tokens=max_context_tokens)
     raw_output = llm.generate(prompt, system=_SYSTEM_PROMPT, temperature=0.1, json_mode=True)
     drafts = parse_claim_drafts(raw_output)
-    verified, rejected = verify_claims_against_evidence(drafts, evidence)
-    return _compose_result(question, verified, rejected)
+    verified, rejected = verify_claims_against_evidence(drafts, selected_evidence)
+    return _compose_result(question, verified, rejected, omitted_evidence_count=omitted_count)

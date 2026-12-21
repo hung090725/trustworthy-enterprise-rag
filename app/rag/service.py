@@ -280,7 +280,11 @@ def ask_question(
             min_lexical_score=min_lex,
             min_vector_score=min_vec,
         )
-    hits = LexicalPhraseReranker().rerank(question, hits, top_k=top_k)
+    try:
+        hits = LexicalPhraseReranker().rerank(question, hits, top_k=top_k)
+    except Exception:
+        # Graceful fallback to Hybrid RRF order if reranker fails
+        hits = hits[:top_k]
     evidence = [hit.candidate for hit in hits]
 
     t_llm = time.perf_counter()

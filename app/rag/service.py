@@ -7,6 +7,8 @@ import time
 from fastapi import Header
 from sqlalchemy import select
 
+from app.ai.cost_accounting import estimate_llm_operation_cost
+from app.ai.embedding_service import estimate_token_count
 from app.ai.factory import create_embedding_provider, create_llm_provider
 from app.ai.ollama_client import AIProviderError, EmbeddingProvider, LLMProvider
 from app.core.config import settings
@@ -302,4 +304,16 @@ def ask_question(
         metrics_collector.record_llm((time.perf_counter() - t_llm) * 1000.0, error=True)
         raise LLMOutputError("LLM returned output that is not valid structured JSON claims.") from exc
     metrics_collector.record_rag_outcome(result.status)
+    in_tokens = estimate_token_count(question) + sum(estimate_token_count(e.content) for e in evidence)
+    out_tokens = estimate_token_count(result.answer)
+    cost_est = estimate_llm_operation_cost(
+        model_name=getattr(llm, "llm_model", settings.gemini_llm_model),
+        input_tokens=in_tokens,
+        output_tokens=out_tokens,
+    )
+    metrics_collector.record_token_cost(
+        llm_input_tokens=in_tokens,
+        llm_output_tokens=out_tokens,
+        estimated_cost_usd=cost_est.estimated_total_cost_usd,
+    )
     return result, hits, data_source

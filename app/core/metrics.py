@@ -54,6 +54,11 @@ class MetricsCollector:
     rag_partial_total: int = 0
     rag_abstained_total: int = 0
 
+    embedding_tokens_total: int = 0
+    llm_input_tokens_total: int = 0
+    llm_output_tokens_total: int = 0
+    estimated_cost_usd_total: float = 0.0
+
     def record_http(self, status_code: int, latency_ms: float) -> None:
         with self._lock:
             self.total_requests += 1
@@ -108,6 +113,20 @@ class MetricsCollector:
             elif status == "insufficient_evidence":
                 self.rag_abstained_total += 1
 
+    def record_token_cost(
+        self,
+        *,
+        embedding_tokens: int = 0,
+        llm_input_tokens: int = 0,
+        llm_output_tokens: int = 0,
+        estimated_cost_usd: float = 0.0,
+    ) -> None:
+        with self._lock:
+            self.embedding_tokens_total += max(0, embedding_tokens)
+            self.llm_input_tokens_total += max(0, llm_input_tokens)
+            self.llm_output_tokens_total += max(0, llm_output_tokens)
+            self.estimated_cost_usd_total += max(0.0, estimated_cost_usd)
+
     def snapshot(self) -> dict[str, object]:
         with self._lock:
             avg_ms = (self.total_latency_ms / self.total_requests) if self.total_requests else 0.0
@@ -149,6 +168,12 @@ class MetricsCollector:
                     "partially_verified": self.rag_partial_total,
                     "insufficient_evidence": self.rag_abstained_total,
                 },
+                "cost_and_tokens": {
+                    "embedding_tokens_total": self.embedding_tokens_total,
+                    "llm_input_tokens_total": self.llm_input_tokens_total,
+                    "llm_output_tokens_total": self.llm_output_tokens_total,
+                    "estimated_cost_usd_total": round(self.estimated_cost_usd_total, 8),
+                },
                 "circuit_breakers": {
                     "embedding": embedding_circuit_breaker.snapshot().state,
                     "llm": llm_circuit_breaker.snapshot().state,
@@ -182,6 +207,10 @@ class MetricsCollector:
             self.rag_verified_total = 0
             self.rag_partial_total = 0
             self.rag_abstained_total = 0
+            self.embedding_tokens_total = 0
+            self.llm_input_tokens_total = 0
+            self.llm_output_tokens_total = 0
+            self.estimated_cost_usd_total = 0.0
 
 
 metrics_collector = MetricsCollector()

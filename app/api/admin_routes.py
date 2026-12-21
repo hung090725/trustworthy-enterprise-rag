@@ -8,8 +8,8 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.exceptions import AuthorizationError, DocumentNotFoundError, DocumentReadError
-from app.core.security import AuthenticatedUser, can_access_document, require_roles
-from app.db.models import AuditLog, Document, DocumentChunk, IngestionJob, Tenant, User
+from app.core.security import VALID_ROLES, AuthenticatedUser, can_access_document, hash_password, require_roles
+from app.db.models import AuditLog, Document, DocumentAccessGrant, DocumentChunk, IngestionJob, Tenant, User
 from app.db.session import get_session_factory
 from app.evaluation.metrics import build_mock_corpus_candidates
 from app.rag.service import DEMO_TENANT_ID, resolve_request_user
@@ -267,6 +267,188 @@ def list_users(user: AuthenticatedUser = Depends(resolve_request_user)) -> dict[
                 }
                 for u in rows
             ]
+        }
+
+
+class CreateUserRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    full_name: str = Field(..., min_length=1, max_length=150)
+    password: str = Field(..., min_length=8, max_length=256)
+    role: str = Field(default="viewer")
+    department: str | None = Field(default=None, max_length=100)
+
+
+class UpdateUserRequest(BaseModel):
+    is_active: bool | None = None
+    role: str | None = None
+    department: str | None = Field(default=None, max_length=100)
+
+
+class CreateDocumentGrantRequest(BaseModel):
+    subject_type: str = Field(..., pattern=r"^(role|user|department)$")
+    subject_value: str = Field(..., min_length=1, max_length=255)
+    permission: str = Field(default="read", pattern=r"^(read|write|admin)$")
+
+
+@router.post("/users", summary="Create a tenant-scoped enterprise user account")
+def create_user(
+    payload: CreateUserRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    _require_admin_if_auth_enabled(user, _ADMIN_ONLY_ROLES)
+    if not settings.database_url:
+        raise DocumentReadError("DATABASE_URL is not configured.")
+    clean_role = payload.role.strip().lower()
+    if clean_role not in VALID_ROLES:
+        raise DocumentReadError(f"Invalid role: {payload.role!r}")
+    clean_email = payload.email.strip().lower()
+    clean_dept = payload.department.strip().lower() if payload.department and payload.department.strip() else None
+
+    SessionLocal = get_session_factory()
+    with SessionLocal() as session:
+        tenant = _resolve_db_tenant(session, user)
+        if tenant is None:
+            raise DocumentReadError("Active tenant does not exist.")
+        existing = session.execute(
+            select(User).where(User.tenant_id == tenant.id, User.email == clean_email)
+        ).scalar_one_or_none()
+        if existing is not None:
+            raise DocumentReadError(f"User '{clean_email}' already exists in this tenant.")
+        new_user = User(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            email=clean_email,
+            full_name=payload.full_name.strip(),
+            role=clean_role,
+            department=clean_dept,
+            hashed_password=hash_password(payload.password),
+            is_active=True,
+        )
+        session.add(new_user)
+        session.add(
+            AuditLog(
+                tenant_id=tenant.id,
+                action="admin_create_user",
+                resource_type="user",
+                resource_id=str(new_user.id),
+                outcome="allow",
+                request_id="admin-api",
+            )
+        )
+        session.commit()
+        return {
+            "id": str(new_user.id),
+            "email": new_user.email,
+            "full_name": new_user.full_name,
+            "role": new_user.role,
+            "department": new_user.department,
+            "is_active": new_user.is_active,
+        }
+
+
+@router.patch("/users/{target_user_id}", summary="Update user active status, role, or department within tenant")
+def update_user(
+    target_user_id: str,
+    payload: UpdateUserRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    _require_admin_if_auth_enabled(user, _ADMIN_ONLY_ROLES)
+    if not settings.database_url:
+        raise DocumentReadError("DATABASE_URL is not configured.")
+    try:
+        uid = uuid.UUID(target_user_id)
+    except ValueError as exc:
+        raise DocumentNotFoundError("User not found.") from exc
+
+    SessionLocal = get_session_factory()
+    with SessionLocal() as session:
+        tenant = _resolve_db_tenant(session, user)
+        if tenant is None:
+            raise DocumentNotFoundError("User not found.")
+        target = session.execute(
+            select(User).where(User.id == uid, User.tenant_id == tenant.id, User.deleted_at.is_(None))
+        ).scalar_one_or_none()
+        if target is None:
+            raise DocumentNotFoundError("User not found.")
+        if payload.is_active is not None:
+            target.is_active = payload.is_active
+        if payload.role is not None:
+            r = payload.role.strip().lower()
+            if r not in VALID_ROLES:
+                raise DocumentReadError(f"Invalid role: {payload.role!r}")
+            target.role = r
+        if payload.department is not None:
+            target.department = payload.department.strip().lower() or None
+        session.add(
+            AuditLog(
+                tenant_id=tenant.id,
+                action="admin_update_user",
+                resource_type="user",
+                resource_id=str(target.id),
+                outcome="allow",
+                request_id="admin-api",
+            )
+        )
+        session.commit()
+        return {
+            "id": str(target.id),
+            "email": target.email,
+            "role": target.role,
+            "department": target.department,
+            "is_active": target.is_active,
+        }
+
+
+@router.post("/documents/{doc_id}/grants", summary="Grant explicit RBAC access on a document inside tenant")
+def add_document_grant(
+    doc_id: str,
+    payload: CreateDocumentGrantRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    _require_admin_if_auth_enabled(user, _ADMIN_ONLY_ROLES)
+    if not settings.database_url:
+        raise DocumentReadError("DATABASE_URL is not configured.")
+    try:
+        did = uuid.UUID(doc_id)
+    except ValueError as exc:
+        raise DocumentNotFoundError("Document not found.") from exc
+
+    SessionLocal = get_session_factory()
+    with SessionLocal() as session:
+        tenant = _resolve_db_tenant(session, user)
+        if tenant is None:
+            raise DocumentNotFoundError("Document not found.")
+        doc = session.execute(
+            select(Document).where(Document.id == did, Document.tenant_id == tenant.id, Document.deleted_at.is_(None))
+        ).scalar_one_or_none()
+        if doc is None:
+            raise DocumentNotFoundError("Document not found.")
+        grant = DocumentAccessGrant(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            document_id=doc.id,
+            subject_type=payload.subject_type,
+            subject_value=payload.subject_value.strip().lower(),
+            permission=payload.permission,
+        )
+        session.add(grant)
+        session.add(
+            AuditLog(
+                tenant_id=tenant.id,
+                action="admin_add_document_grant",
+                resource_type="document",
+                resource_id=str(doc.id),
+                outcome="allow",
+                request_id="admin-api",
+            )
+        )
+        session.commit()
+        return {
+            "grant_id": str(grant.id),
+            "document_id": str(doc.id),
+            "subject_type": grant.subject_type,
+            "subject_value": grant.subject_value,
+            "permission": grant.permission,
         }
 
 

@@ -79,7 +79,7 @@ class User(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "email", name="uq_users_tenant_email"),
         CheckConstraint(
-            "role IN ('admin', 'editor', 'viewer', 'auditor')",
+            "role IN ('super_admin', 'org_admin', 'admin', 'department_manager', 'employee', 'editor', 'viewer', 'auditor')",
             name="valid_user_role",
         ),
         Index("ix_users_tenant_role", "tenant_id", "role"),

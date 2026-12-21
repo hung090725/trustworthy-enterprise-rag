@@ -10,7 +10,7 @@ import uuid
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.admin_routes import router as admin_router
@@ -193,6 +193,22 @@ def create_app() -> FastAPI:
     def get_metrics(_user: AuthenticatedUser = Depends(resolve_request_user)) -> dict[str, object]:
         """Return in-process HTTP and RAG observability metrics."""
         return metrics_collector.snapshot()
+
+    @application.get("/metrics/prometheus", tags=["Observability"], response_class=PlainTextResponse)
+    def get_prometheus_metrics(_user: AuthenticatedUser = Depends(resolve_request_user)) -> PlainTextResponse:
+        """Expose Prometheus-compatible text metrics for external scrapers."""
+        s = metrics_collector.snapshot()
+        cost = s.get("cost_and_tokens", {})
+        lines = [
+            f"rag_http_requests_total {s['http']['total_requests']}",
+            f"rag_http_errors_total {s['http']['error_responses']}",
+            f"rag_embedding_calls_total {s['embedding']['calls_total']}",
+            f"rag_llm_calls_total {s['llm']['calls_total']}",
+            f"rag_verified_answers_total {s['rag']['verified']}",
+            f"rag_abstained_answers_total {s['rag']['insufficient_evidence']}",
+            f"rag_estimated_cost_usd_total {cost.get('estimated_cost_usd_total', 0.0)}",
+        ]
+        return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
     static_dir = Path(__file__).resolve().parent / "app" / "static"
     if static_dir.exists():

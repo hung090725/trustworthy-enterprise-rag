@@ -212,7 +212,38 @@
           <div class="grid2">
             <div class="card">
               <h2>User Management</h2>
-              <div id="usersBox" class="muted">Đang tải...</div>
+              <div class="field-grid">
+                <div class="field">
+                  <label for="createUserEmail">Email</label>
+                  <input id="createUserEmail" type="email" placeholder="staff@abc-corp.example.com" data-help="Email tài khoản mới trong tổ chức hiện tại." />
+                </div>
+                <div class="field">
+                  <label for="createUserName">Họ tên</label>
+                  <input id="createUserName" type="text" placeholder="Nguyễn Văn A" data-help="Tên hiển thị của nhân viên." />
+                </div>
+                <div class="field">
+                  <label for="createUserPass">Mật khẩu</label>
+                  <input id="createUserPass" type="password" placeholder="Tối thiểu 8 ký tự" data-help="Mật khẩu khởi tạo (được băm scrypt an toàn trước khi lưu)." />
+                </div>
+                <div class="field">
+                  <label for="createUserRole">Vai trò</label>
+                  <select id="createUserRole" data-help="Chọn vai trò RBAC cấp cho tài khoản mới.">
+                    <option value="viewer">viewer</option>
+                    <option value="employee">employee</option>
+                    <option value="department_manager">department_manager</option>
+                    <option value="org_admin">org_admin</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="createUserDept">Phòng ban</label>
+                  <input id="createUserDept" type="text" placeholder="hr / sales / it" data-help="Phòng ban trực thuộc để kiểm soát truy cập tài liệu confidential." />
+                </div>
+              </div>
+              <div class="row">
+                <button id="createUserBtn" class="primary" data-help="Tạo tài khoản mới vào Neon PostgreSQL và ghi Audit Log.">Tạo tài khoản</button>
+              </div>
+              <div id="createUserMsg" class="muted" style="margin-top:8px"></div>
+              <div id="usersBox" class="muted" style="margin-top:10px">Đang tải...</div>
             </div>
             <div class="card">
               <h2>Organization &amp; Role Matrix</h2>

@@ -489,7 +489,13 @@ async function loadAdminPanels() {
     const s = await sRes.json();
     document.getElementById("usersBox").innerHTML = uRes.ok
       ? (u.items || [])
-          .map((x) => `<div>• ${escapeHtml(x.email)} (<code>${escapeHtml(x.role)}</code>)</div>`)
+          .map(
+            (x) =>
+              `<div class="row" style="justify-content:space-between;margin-top:6px">` +
+              `<span>• ${escapeHtml(x.email)} (<code>${escapeHtml(x.role)}</code>${x.department ? "/" + escapeHtml(x.department) : ""})</span>` +
+              `<button class="secondary" data-toggle-user="${escapeHtml(x.id)}" data-active="${x.is_active ? "true" : "false"}" data-help="Bật hoặc khóa trạng thái hoạt động của tài khoản này ngay lập tức.">${x.is_active ? "Khóa" : "Mở khóa"}</button>` +
+              `</div>`
+          )
           .join("") || '<div class="empty-state">Chưa có tài khoản trong DB.</div>'
       : `<div class="empty-state">${escapeHtml(u.message)}</div>`;
     document.getElementById("rolesBox").innerHTML = (r.items || [])
@@ -523,6 +529,43 @@ async function loadAdminPanels() {
   } catch {
     document.getElementById("usersBox").textContent = "Lỗi kết nối khi tải bảng quản trị.";
   }
+}
+
+async function createAdminUser() {
+  const msg = document.getElementById("createUserMsg");
+  try {
+    const res = await fetch("/api/v1/admin/users", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        email: document.getElementById("createUserEmail").value,
+        full_name: document.getElementById("createUserName").value,
+        password: document.getElementById("createUserPass").value,
+        role: document.getElementById("createUserRole").value,
+        department: document.getElementById("createUserDept").value,
+      }),
+    });
+    const d = await res.json();
+    if (!res.ok) {
+      msg.innerHTML = `<span class="status-pill pill-error">${escapeHtml(d.error_code || res.status)}</span> ${escapeHtml(d.message)}`;
+      return;
+    }
+    msg.innerHTML = `<span class="status-pill pill-verified">Đã tạo</span> ${escapeHtml(d.email)} (${escapeHtml(d.role)})`;
+    loadAdminPanels();
+  } catch {
+    msg.textContent = "Lỗi kết nối khi tạo tài khoản.";
+  }
+}
+
+async function toggleUserActive(userId, currentlyActive) {
+  try {
+    const res = await fetch(`/api/v1/admin/users/${encodeURIComponent(userId)}`, {
+      method: "PATCH",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ is_active: !currentlyActive }),
+    });
+    if (res.ok) loadAdminPanels();
+  } catch {}
 }
 
 async function doLogin() {
@@ -580,6 +623,8 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("evalHistoryBtn").addEventListener("click", loadEvalHistory);
   document.getElementById("loginBtn").addEventListener("click", doLogin);
   document.getElementById("logoutBtn").addEventListener("click", doLogout);
+  const createUserBtn = document.getElementById("createUserBtn");
+  if (createUserBtn) createUserBtn.addEventListener("click", createAdminUser);
   document.getElementById("quickGuideBtn").addEventListener("click", () => {
     const guideBtn = document.querySelector('#mainNav button[data-tab="guide"]');
     switchTab("guide", guideBtn);
@@ -606,6 +651,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!(target instanceof HTMLElement)) return;
     if (target.dataset.docId) viewDoc(target.dataset.docId);
     if (target.dataset.page) loadDocuments(Number(target.dataset.page));
+    if (target.dataset.toggleUser) toggleUserActive(target.dataset.toggleUser, target.dataset.active === "true");
     if (target.dataset.feedback) recordFeedback(target.dataset.feedback, target.dataset.msgId || "");
     if (target.dataset.retry === "askQuestion") askQuestion();
     if (target.dataset.retry === "uploadDoc") uploadDoc();

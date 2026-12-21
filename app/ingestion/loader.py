@@ -1,7 +1,9 @@
-"""Document loader module with extensible interface for TXT, PDF, and DOCX."""
+"""Document loader module supporting TXT, MD, HTML, CSV, PDF, and DOCX with security scanning."""
 
 from abc import ABC, abstractmethod
+import csv
 from dataclasses import dataclass
+from html.parser import HTMLParser
 import io
 from pathlib import Path
 
@@ -17,6 +19,12 @@ from app.core.exceptions import (
     PayloadTooLargeError,
     UnsupportedFormatError,
 )
+from app.ingestion.security_scan import (
+    DEFAULT_MAX_EXTRACTED_CHARS,
+    DEFAULT_MAX_PDF_PAGES,
+    check_extracted_text_limit,
+    verify_file_signature,
+)
 
 
 @dataclass(frozen=True)
@@ -30,13 +38,55 @@ class LoadedDocument:
 
 
 class BaseDocumentLoader(ABC):
-    """Abstract base class for document loaders (TXT, PDF, DOCX)."""
+    """Abstract base class for document loaders (TXT, MD, HTML, CSV, PDF, DOCX)."""
 
     supported_extensions: tuple[str, ...] = ()
 
     @abstractmethod
     def load(self, file_path: Path) -> LoadedDocument:
         """Load and validate a document from disk."""
+
+
+class _SafeTextHTMLParser(HTMLParser):
+    """Extracts readable text, headings, and table rows while dropping scripts/styles."""
+
+    _SKIP_TAGS = frozenset({"script", "style", "noscript", "svg", "head"})
+    _BLOCK_TAGS = frozenset({"p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"})
+    _HEADING_TAGS = {"h1": "# ", "h2": "## ", "h3": "### ", "h4": "#### "}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._skip_depth = 0
+        self._chunks: list[str] = []
+
+    def handle_starttag(self, tag: str, _attrs: list[tuple[str, str | None]]) -> None:
+        low = tag.lower()
+        if low in self._SKIP_TAGS:
+            self._skip_depth += 1
+            return
+        if self._skip_depth:
+            return
+        if low in self._HEADING_TAGS:
+            self._chunks.append("\n\n" + self._HEADING_TAGS[low])
+        elif low == "td" or low == "th":
+            self._chunks.append(" | ")
+        elif low in self._BLOCK_TAGS:
+            self._chunks.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        low = tag.lower()
+        if low in self._SKIP_TAGS and self._skip_depth > 0:
+            self._skip_depth -= 1
+            return
+        if not self._skip_depth and low in self._BLOCK_TAGS:
+            self._chunks.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if not self._skip_depth and data:
+            self._chunks.append(data)
+
+    def get_text(self) -> str:
+        return "".join(self._chunks)
 
 
 def _validate_file_for_load(
@@ -70,30 +120,93 @@ def _validate_file_for_load(
     return extension, size_bytes
 
 
-def extract_text_from_bytes(raw_bytes: bytes, extension: str, filename: str) -> str:
-    """Extract UTF-8 text from uploaded/in-memory .txt, .pdf, or .docx bytes."""
+def _parse_csv_bytes(raw_bytes: bytes, filename: str) -> str:
+    try:
+        decoded = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise DocumentReadError(f"Failed to decode CSV '{filename}' as valid UTF-8.") from exc
+
+    reader = csv.reader(io.StringIO(decoded))
+    rows = [row for row in reader if any(cell.strip() for cell in row)]
+    if not rows:
+        raise EmptyDocumentError(f"CSV document '{filename}' contains no non-empty rows.")
+
+    header = " | ".join(cell.strip() for cell in rows[0])
+    body_lines = [header, "-" * min(len(header), 40)]
+    for row in rows[1:]:
+        body_lines.append(" | ".join(cell.strip() for cell in row))
+    return "\n".join(body_lines)
+
+
+def _parse_html_bytes(raw_bytes: bytes, filename: str) -> str:
+    try:
+        decoded = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise DocumentReadError(f"Failed to decode HTML '{filename}' as valid UTF-8.") from exc
+
+    parser = _SafeTextHTMLParser()
+    parser.feed(decoded)
+    parser.close()
+    text = parser.get_text()
+    if not text.strip():
+        raise EmptyDocumentError(f"HTML document '{filename}' contains no readable text.")
+    return text
+
+
+def extract_text_from_bytes(
+    raw_bytes: bytes,
+    extension: str,
+    filename: str,
+    *,
+    max_pages: int = DEFAULT_MAX_PDF_PAGES,
+    max_extracted_chars: int = DEFAULT_MAX_EXTRACTED_CHARS,
+) -> str:
+    """Security-scan and extract text from .txt, .md, .html, .htm, .csv, .pdf, or .docx bytes."""
     ext = extension.lower()
-    if ext == ".txt":
+    verify_file_signature(raw_bytes, ext, filename)
+
+    if ext in {".txt", ".md"}:
         try:
-            return raw_bytes.decode("utf-8-sig")
+            content = raw_bytes.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
         except UnicodeDecodeError as exc:
             raise DocumentReadError(f"Failed to decode '{filename}' as valid UTF-8 text.") from exc
-
-    if ext == ".pdf":
+    elif ext in {".html", ".htm"}:
+        content = _parse_html_bytes(raw_bytes, filename)
+    elif ext == ".csv":
+        content = _parse_csv_bytes(raw_bytes, filename)
+    elif ext == ".pdf":
         try:
             reader = PdfReader(io.BytesIO(raw_bytes))
-            pages = [page.extract_text() or "" for page in reader.pages]
+            page_count = len(reader.pages)
         except Exception as exc:
             raise DocumentReadError(f"Failed to parse PDF document '{filename}'.") from exc
-        content = "\n\n".join(part for part in pages if part.strip())
+        if page_count > max_pages:
+            raise PayloadTooLargeError(
+                f"PDF document '{filename}' exceeds maximum page limit ({page_count} > {max_pages})."
+            )
+        pages = []
+        for page_num, page in enumerate(reader.pages, start=1):
+            page_text = (page.extract_text() or "").strip()
+            if page_text:
+                pages.append(f"[[PAGE:{page_num}]]\n{page_text}")
+        content = "\n\n".join(pages)
         if not content.strip():
             raise EmptyDocumentError(f"PDF document '{filename}' contains no extractable text.")
-        return content
-
-    if ext == ".docx":
+    elif ext == ".docx":
         try:
             doc = DocxFile(io.BytesIO(raw_bytes))
-            parts = [p.text for p in doc.paragraphs if p.text.strip()]
+            parts: list[str] = []
+            for p in doc.paragraphs:
+                txt = p.text.strip()
+                if not txt:
+                    continue
+                style_name = (p.style.name or "").lower() if p.style else ""
+                if style_name.startswith("heading"):
+                    digits = "".join(ch for ch in style_name if ch.isdigit())
+                    level = max(1, min(4, int(digits))) if digits else 2
+                    parts.append(f"{'#' * level} {txt}")
+                else:
+                    parts.append(txt)
             for table in doc.tables:
                 for row in table.rows:
                     row_text = " | ".join(cell.text.strip() for cell in row.cells if cell.text.strip())
@@ -104,98 +217,73 @@ def extract_text_from_bytes(raw_bytes: bytes, extension: str, filename: str) -> 
         content = "\n".join(parts)
         if not content.strip():
             raise EmptyDocumentError(f"DOCX document '{filename}' contains no extractable text.")
-        return content
+    else:
+        raise UnsupportedFormatError(f"Unsupported file format '{ext or 'none'}'.")
 
-    raise UnsupportedFormatError(f"Unsupported file format '{ext or 'none'}'.")
+    check_extracted_text_limit(content, filename, max_chars=max_extracted_chars)
+    return content
 
 
-class TextDocumentLoader(BaseDocumentLoader):
+class _BaseFileLoader(BaseDocumentLoader):
+    def __init__(self, max_file_size_bytes: int | None = None) -> None:
+        self.max_file_size_bytes = (
+            max_file_size_bytes if max_file_size_bytes is not None else settings.max_file_size_bytes
+        )
+
+    def load(self, file_path: Path) -> LoadedDocument:
+        extension, size_bytes = _validate_file_for_load(
+            file_path, self.supported_extensions, self.max_file_size_bytes
+        )
+        try:
+            raw_bytes = file_path.read_bytes()
+        except OSError as exc:
+            raise DocumentReadError(f"Failed to read file '{file_path.name}'.") from exc
+
+        content = extract_text_from_bytes(raw_bytes, extension, file_path.name)
+        if not content.strip():
+            raise EmptyDocumentError(f"Document '{file_path.name}' contains only whitespace.")
+        return LoadedDocument(
+            source_file=file_path.name,
+            file_extension=extension,
+            content=content,
+            size_bytes=size_bytes,
+        )
+
+
+class TextDocumentLoader(_BaseFileLoader):
     """Loader for plain UTF-8 text (.txt) documents."""
 
     supported_extensions = (".txt",)
 
-    def __init__(self, max_file_size_bytes: int | None = None) -> None:
-        self.max_file_size_bytes = (
-            max_file_size_bytes if max_file_size_bytes is not None else settings.max_file_size_bytes
-        )
 
-    def load(self, file_path: Path) -> LoadedDocument:
-        """Read a .txt file with UTF-8 encoding while validating existence and non-emptiness."""
-        extension, size_bytes = _validate_file_for_load(
-            file_path, self.supported_extensions, self.max_file_size_bytes
-        )
-        try:
-            content = file_path.read_text(encoding="utf-8-sig")
-        except UnicodeDecodeError as exc:
-            raise DocumentReadError(
-                f"Failed to decode '{file_path.name}' as valid UTF-8 text."
-            ) from exc
-        except OSError as exc:
-            raise DocumentReadError(f"Failed to read file '{file_path.name}'.") from exc
+class MarkdownDocumentLoader(_BaseFileLoader):
+    """Loader for Markdown (.md) documents preserving heading markers."""
 
-        if not content.strip():
-            raise EmptyDocumentError(f"Document '{file_path.name}' contains only whitespace.")
-
-        return LoadedDocument(
-            source_file=file_path.name,
-            file_extension=extension,
-            content=content,
-            size_bytes=size_bytes,
-        )
+    supported_extensions = (".md",)
 
 
-class PdfDocumentLoader(BaseDocumentLoader):
-    """Loader for text-based PDF (.pdf) documents using pypdf."""
+class HtmlDocumentLoader(_BaseFileLoader):
+    """Loader for HTML (.html/.htm) documents stripping executable scripts & styles."""
+
+    supported_extensions = (".html", ".htm")
+
+
+class CsvDocumentLoader(_BaseFileLoader):
+    """Loader for UTF-8 CSV (.csv) documents preserving header & row structure."""
+
+    supported_extensions = (".csv",)
+
+
+class PdfDocumentLoader(_BaseFileLoader):
+    """Loader for text-based PDF (.pdf) documents with signature & page-limit guards."""
 
     supported_extensions = (".pdf",)
 
-    def __init__(self, max_file_size_bytes: int | None = None) -> None:
-        self.max_file_size_bytes = (
-            max_file_size_bytes if max_file_size_bytes is not None else settings.max_file_size_bytes
-        )
 
-    def load(self, file_path: Path) -> LoadedDocument:
-        extension, size_bytes = _validate_file_for_load(
-            file_path, self.supported_extensions, self.max_file_size_bytes
-        )
-        try:
-            raw_bytes = file_path.read_bytes()
-        except OSError as exc:
-            raise DocumentReadError(f"Failed to read PDF file '{file_path.name}'.") from exc
-        content = extract_text_from_bytes(raw_bytes, extension, file_path.name)
-        return LoadedDocument(
-            source_file=file_path.name,
-            file_extension=extension,
-            content=content,
-            size_bytes=size_bytes,
-        )
-
-
-class DocxDocumentLoader(BaseDocumentLoader):
-    """Loader for Word (.docx) documents using python-docx (paragraphs + tables)."""
+class DocxDocumentLoader(_BaseFileLoader):
+    """Loader for Word (.docx) documents with zip-bomb guard, headings, and tables."""
 
     supported_extensions = (".docx",)
-
-    def __init__(self, max_file_size_bytes: int | None = None) -> None:
-        self.max_file_size_bytes = (
-            max_file_size_bytes if max_file_size_bytes is not None else settings.max_file_size_bytes
-        )
-
-    def load(self, file_path: Path) -> LoadedDocument:
-        extension, size_bytes = _validate_file_for_load(
-            file_path, self.supported_extensions, self.max_file_size_bytes
-        )
-        try:
-            raw_bytes = file_path.read_bytes()
-        except OSError as exc:
-            raise DocumentReadError(f"Failed to read DOCX file '{file_path.name}'.") from exc
-        content = extract_text_from_bytes(raw_bytes, extension, file_path.name)
-        return LoadedDocument(
-            source_file=file_path.name,
-            file_extension=extension,
-            content=content,
-            size_bytes=size_bytes,
-        )
 
 
 class DocumentLoaderFactory:
@@ -208,10 +296,13 @@ class DocumentLoaderFactory:
 
     @classmethod
     def with_office_formats(cls, max_file_size_bytes: int | None = None) -> "DocumentLoaderFactory":
-        """Create a factory supporting .txt, .pdf, and .docx documents."""
+        """Create a factory supporting .txt, .md, .html, .htm, .csv, .pdf, and .docx."""
         return cls(
             loaders=[
                 TextDocumentLoader(max_file_size_bytes=max_file_size_bytes),
+                MarkdownDocumentLoader(max_file_size_bytes=max_file_size_bytes),
+                HtmlDocumentLoader(max_file_size_bytes=max_file_size_bytes),
+                CsvDocumentLoader(max_file_size_bytes=max_file_size_bytes),
                 PdfDocumentLoader(max_file_size_bytes=max_file_size_bytes),
                 DocxDocumentLoader(max_file_size_bytes=max_file_size_bytes),
             ]

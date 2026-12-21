@@ -32,6 +32,7 @@ from app.db.session import get_session_factory
 from app.ingestion.chunker import validate_chunk_config
 from app.ingestion.loader import extract_text_from_bytes
 from app.ingestion.pipeline import IngestionPipeline, IngestionResult
+from app.ingestion.security_scan import sanitize_filename
 
 router = APIRouter(prefix="/api/v1/ingestion", tags=["Document Ingestion"])
 _UPLOAD_READ_CHUNK_BYTES = 64 * 1024  # 64 KB streaming buffer to avoid unbounded RAM spikes
@@ -162,7 +163,10 @@ async def upload_and_ingest_document(
     file: UploadFile = File(..., description="UTF-8 .txt file (or .pdf/.docx when enable_office_formats=true)"),
     chunk_size: int | None = Form(default=None, description="Optional chunk size (> 0)"),
     chunk_overlap: int | None = Form(default=None, description="Optional chunk overlap (>= 0)"),
-    enable_office_formats: bool = Form(default=False, description="Allow .pdf and .docx uploads"),
+    enable_office_formats: bool = Form(
+        default=False,
+        description="Allow .pdf, .docx, .md, .html, .htm, and .csv uploads",
+    ),
     persist_to_db: bool = Form(default=False, description="Persist chunks + 768d embeddings to PostgreSQL"),
     tenant_slug: str = Form(default="abc-corp", description="Target tenant slug when persist_to_db=true"),
     classification: str = Form(default="internal", description="public | internal | confidential | restricted"),
@@ -180,16 +184,10 @@ async def upload_and_ingest_document(
             f"Invalid classification '{classification}'. Must be one of: {', '.join(sorted(valid_classifications))}."
         )
 
-    raw_name = file.filename or ""
-    if "\x00" in raw_name:
-        raise DocumentReadError("Uploaded file must have a valid filename.")
-
-    filename = Path(raw_name.replace("\\", "/")).name.strip()
-    if not filename or filename in {".", ".."}:
-        raise DocumentReadError("Uploaded file must have a valid filename.")
+    filename = sanitize_filename(file.filename)
 
     allowed_exts = (
-        tuple(dict.fromkeys((*settings.allowed_extensions, ".pdf", ".docx")))
+        tuple(dict.fromkeys((*settings.allowed_extensions, ".md", ".html", ".htm", ".csv", ".pdf", ".docx")))
         if enable_office_formats
         else settings.allowed_extensions
     )
@@ -231,6 +229,10 @@ async def upload_and_ingest_document(
         )
         mime_map = {
             ".txt": "text/plain",
+            ".md": "text/markdown",
+            ".html": "text/html",
+            ".htm": "text/html",
+            ".csv": "text/csv",
             ".pdf": "application/pdf",
             ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         }

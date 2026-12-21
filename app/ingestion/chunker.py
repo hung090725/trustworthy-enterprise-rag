@@ -134,3 +134,111 @@ def chunk_text(
         start = next_start
 
     return chunks
+
+
+# --- Phase 4: Structure-aware & Recursive Chunking with full source provenance ---
+
+import hashlib
+import re
+
+_HEADING_LINE_RE = re.compile(r"^(#{1,4})\s+(.+)$")
+_PAGE_MARKER_RE = re.compile(r"^\[\[PAGE:(\d+)\]\]$")
+
+
+@dataclass(frozen=True)
+class StructuredChunk:
+    """Chunk enriched with section heading, page number, content hash, and strategy."""
+
+    source_file: str
+    chunk_index: int
+    content: str
+    start_position: int
+    end_position: int
+    content_sha256: str
+    section: str | None = None
+    page_number: int | None = None
+    strategy: str = "fixed"
+
+
+def chunk_structured_document(
+    text: str,
+    source_file: str,
+    chunk_size: int,
+    chunk_overlap: int,
+    *,
+    strategy: str = "structure_aware",
+) -> list[StructuredChunk]:
+    """Chunk a document while preserving active Markdown/DOCX headings, PDF pages, and content hashes.
+
+    Strategies: 'fixed', 'recursive', 'structure_aware'.
+    """
+    validate_chunk_config(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+    if strategy not in {"fixed", "recursive", "structure_aware"}:
+        raise InvalidChunkConfigError(f"Unsupported chunking strategy: {strategy!r}")
+    if not text or not text.strip():
+        return []
+
+    if strategy == "fixed":
+        base = chunk_text(text=text, source_file=source_file, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+        return [
+            StructuredChunk(
+                source_file=c.source_file,
+                chunk_index=c.chunk_index,
+                content=c.content,
+                start_position=c.start_position,
+                end_position=c.end_position,
+                content_sha256=hashlib.sha256(c.content.encode("utf-8")).hexdigest(),
+                strategy="fixed",
+            )
+            for c in base
+        ]
+
+    # Pre-scan line offsets to track active heading & PDF page marker at any character offset.
+    page_markers: list[tuple[int, int]] = []
+    heading_markers: list[tuple[int, str]] = []
+    cursor = 0
+    for line in text.splitlines(keepends=True):
+        stripped = line.strip()
+        pm = _PAGE_MARKER_RE.match(stripped)
+        if pm:
+            page_markers.append((cursor, int(pm.group(1))))
+        else:
+            hm = _HEADING_LINE_RE.match(stripped)
+            if hm:
+                heading_markers.append((cursor, hm.group(2).strip()))
+        cursor += len(line)
+
+    base_chunks = chunk_text(
+        text=text,
+        source_file=source_file,
+        chunk_size=chunk_size,
+        chunk_overlap=chunk_overlap,
+    )
+
+    def _latest(markers: list[tuple[int, object]], pos: int) -> object | None:
+        val: object | None = None
+        for m_pos, m_val in markers:
+            if m_pos <= pos:
+                val = m_val
+            else:
+                break
+        return val
+
+    enriched: list[StructuredChunk] = []
+    for c in base_chunks:
+        sec = _latest(heading_markers, c.start_position)
+        pg = _latest(page_markers, c.start_position)
+        enriched.append(
+            StructuredChunk(
+                source_file=c.source_file,
+                chunk_index=c.chunk_index,
+                content=c.content,
+                start_position=c.start_position,
+                end_position=c.end_position,
+                content_sha256=hashlib.sha256(c.content.encode("utf-8")).hexdigest(),
+                section=str(sec) if sec is not None else None,
+                page_number=int(pg) if pg is not None else None,
+                strategy=strategy,
+            )
+        )
+    return enriched

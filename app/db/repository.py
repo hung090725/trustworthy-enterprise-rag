@@ -1,6 +1,7 @@
 """PostgreSQL + pgvector repository for tenant-isolated document persistence and retrieval."""
 
 from collections.abc import Sequence
+from datetime import datetime, timezone
 import hashlib
 from typing import Any
 import uuid
@@ -8,9 +9,19 @@ import uuid
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session, selectinload
 
+from app.core.config import settings
 from app.core.security import AuthenticatedUser, can_access_document
-from app.db.models import AuditLog, Document, DocumentAccessGrant, DocumentChunk
+from app.db.models import (
+    AuditLog,
+    ChunkEmbedding,
+    Document,
+    DocumentAccessGrant,
+    DocumentChunk,
+    DocumentVersion,
+    IngestionJob,
+)
 from app.db.session import set_tenant_context
+from app.db.vector_utils import validate_vector_payload
 from app.ingestion.pipeline import IngestionResult
 from app.retrieval.hybrid import EvidenceCandidate, build_pgvector_hybrid_sql
 
@@ -74,6 +85,7 @@ class DocumentRepository:
             return existing, False
 
         status = "indexed" if embeddings is not None else "ingested"
+        started_at = datetime.now(timezone.utc)
         doc = Document(
             tenant_id=tid,
             source_file=result.source_file,
@@ -82,6 +94,7 @@ class DocumentRepository:
             department=department,
             classification=classification,
             status=status,
+            current_version_no=1,
             original_char_count=result.original_char_count,
             cleaned_char_count=result.cleaned_char_count,
             chunk_size=result.chunk_size,
@@ -91,21 +104,71 @@ class DocumentRepository:
         self.session.add(doc)
         self.session.flush()
 
+        version = DocumentVersion(
+            tenant_id=tid,
+            document_id=doc.id,
+            version_no=1,
+            file_hash_sha256=file_hash,
+            original_char_count=result.original_char_count,
+            cleaned_char_count=result.cleaned_char_count,
+            chunk_size=result.chunk_size,
+            chunk_overlap=result.chunk_overlap,
+            change_summary="Initial ingestion",
+            created_by_user_id=uid,
+        )
+        self.session.add(version)
+        self.session.flush()
+
+        active_model = (
+            settings.gemini_embedding_model
+            if settings.ai_provider == "gemini"
+            else settings.ollama_embedding_model
+        )
+
         for idx, chunk in enumerate(result.chunks):
             vec = list(embeddings[idx]) if embeddings is not None else None
-            self.session.add(
-                DocumentChunk(
-                    tenant_id=tid,
-                    document_id=doc.id,
-                    chunk_index=chunk.chunk_index,
-                    content=chunk.content,
-                    start_position=chunk.start_position,
-                    end_position=chunk.end_position,
-                    content_sha256=sha256_text(chunk.content),
-                    embedding=vec,
-                    metadata_json={"source_file": chunk.source_file},
-                )
+            valid_vec, vec_status = (
+                validate_vector_payload(vec, expected_dimension=len(vec))
+                if vec is not None
+                else (False, "pending")
             )
+            c_hash = sha256_text(chunk.content)
+            chunk_row = DocumentChunk(
+                tenant_id=tid,
+                document_id=doc.id,
+                version_id=version.id,
+                chunk_index=chunk.chunk_index,
+                content=chunk.content,
+                start_position=chunk.start_position,
+                end_position=chunk.end_position,
+                content_sha256=c_hash,
+                embedding=vec if valid_vec else None,
+                metadata_json={
+                    "source_file": chunk.source_file,
+                    "source_location": f"{chunk.source_file}:{chunk.start_position}-{chunk.end_position}",
+                    "document_version_id": str(version.id),
+                    "classification": classification,
+                    "department": department,
+                    "embedding_model": active_model if vec is not None else None,
+                },
+            )
+            self.session.add(chunk_row)
+            self.session.flush()
+
+            if vec is not None:
+                self.session.add(
+                    ChunkEmbedding(
+                        tenant_id=tid,
+                        chunk_id=chunk_row.id,
+                        model_name=active_model,
+                        model_version="v1",
+                        dimension=len(vec),
+                        metric_type="cosine",
+                        vector_status=vec_status,
+                        embedding=vec if valid_vec else None,
+                        is_active=valid_vec,
+                    )
+                )
 
         for subject_type, subject_value, permission in grants:
             self.session.add(
@@ -119,6 +182,19 @@ class DocumentRepository:
             )
 
         self.session.add(
+            IngestionJob(
+                tenant_id=tid,
+                document_id=doc.id,
+                source_file=doc.source_file,
+                status="completed",
+                total_chunks=len(result.chunks),
+                created_by_user_id=uid,
+                started_at=started_at,
+                completed_at=datetime.now(timezone.utc),
+            )
+        )
+
+        self.session.add(
             AuditLog(
                 tenant_id=tid,
                 user_id=uid,
@@ -129,6 +205,7 @@ class DocumentRepository:
                 outcome="allow",
                 details_json={
                     "source_file": doc.source_file,
+                    "document_version_id": str(version.id),
                     "classification": classification,
                     "total_chunks": len(result.chunks),
                 },

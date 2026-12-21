@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Trustworthy Enterprise RAG Platform</title>
+  <style>
+    :root {
+      --bg: #f8fafc; --card: #ffffff; --navy: #1b365d; --teal: #0f766e;
+      --text: #0f172a; --muted: #475569; --border: #cbd5e1;
+      --ok-bg: #dcfce7; --ok-fg: #166534; --warn-bg: #fef3c7; --warn-fg: #92400e;
+      --err-bg: #fee2e2; --err-fg: #991b1b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.5;
+    }
+    header {
+      background: var(--navy); color: #fff; padding: 16px 24px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 18px; }
+    header .sub { font-size: 12.5px; color: #cbd5e1; }
+    .badges { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .badge {
+      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: rgba(255,255,255,0.14); color: #fff; text-decoration: none;
+    }
+    .badge.ok { background: #16a34a; }
+    .badge.warn { background: #d97706; }
+    main { max-width: 1020px; margin: 22px auto; padding: 0 16px; display: grid; gap: 18px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 18px 20px; box-shadow: 0 1px 3px rgba(15,23,42,0.05);
+    }
+    .card h2 { margin: 0 0 10px; font-size: 16px; color: var(--navy); }
+    textarea, input[type="number"] {
+      width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
+      font: inherit; font-size: 14px;
+    }
+    .row { display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+    button {
+      background: var(--navy); color: #fff; border: 0; border-radius: 8px;
+      padding: 9px 16px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+    }
+    button:hover { background: #132847; }
+    button.secondary { background: #e2e8f0; color: var(--text); font-weight: 500; font-size: 13px; padding: 6px 11px; }
+    button.secondary:hover { background: #cbd5e1; }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    .status-pill { display: inline-block; padding: 3px 10px; border-radius: 6px; font-size: 12.5px; font-weight: 700; }
+    .pill-verified { background: var(--ok-bg); color: var(--ok-fg); }
+    .pill-partial, .pill-insufficient { background: var(--warn-bg); color: var(--warn-fg); }
+    .pill-error { background: var(--err-bg); color: var(--err-fg); }
+    .answer-box {
+      margin-top: 12px; padding: 12px 14px; background: #f8fafc;
+      border-left: 4px solid var(--teal); border-radius: 6px; white-space: pre-wrap;
+    }
+    .citation {
+      margin-top: 8px; padding: 10px 12px; border: 1px solid #e2e8f0;
+      border-radius: 8px; font-size: 13px; background: #fff;
+    }
+    .citation code { background: #f1f5f9; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Trustworthy Enterprise RAG Platform</h1>
+      <div class="sub">Hỏi đáp tri thức doanh nghiệp có kiểm chứng trích dẫn &amp; chống hallucination (ABC Corporation Mock Data)</div>
+    </div>
+    <div class="badges">
+      <span id="healthBadge" class="badge">Đang kiểm tra hệ thống...</span>
+      <a class="badge" href="/docs" target="_blank">Swagger API (/docs)</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>1. Hỏi đáp Evidence-first RAG (Gemini + Kiểm chứng trích dẫn)</h2>
+      <textarea id="questionInput" rows="2" placeholder="Nhập câu hỏi về quy trình, nghỉ phép, bảo mật ABC Corporation..."></textarea>
+      <div class="row">
+        <button id="askBtn" onclick="askQuestion()">Hỏi &amp; Kiểm chứng</button>
+        <button class="secondary" onclick="setSample('Nhân sự chính thức tại ABC Corporation được hưởng bao nhiêu ngày nghỉ phép năm?')">Mẫu 1: Phép năm</button>
+        <button class="secondary" onclick="setSample('Thời gian phản hồi sự cố mức P1 tại IT Helpdesk là bao lâu?')">Mẫu 2: SLA P1</button>
+        <button class="secondary" onclick="setSample('Cổ tức quý IV năm 2026 của ABC Corporation là bao nhiêu phần trăm?')">Mẫu 3: Ngoài phạm vi (từ chối)</button>
+      </div>
+      <div id="askResult"></div>
+    </section>
+
+    <div class="grid2">
+      <section class="card">
+        <h2>2. Nạp &amp; Cắt đoạn tệp (.txt UTF-8)</h2>
+        <input id="fileInput" type="file" accept=".txt" />
+        <div class="row">
+          <label class="muted">chunk_size: <input id="chunkSize" type="number" value="300" style="width:80px" /></label>
+          <label class="muted">overlap: <input id="chunkOverlap" type="number" value="60" style="width:70px" /></label>
+          <button onclick="uploadTxt()">Upload &amp; Chunk</button>
+        </div>
+        <div id="uploadResult" class="muted" style="margin-top:10px"></div>
+      </section>
+
+      <section class="card">
+        <h2>3. Tài liệu giả lập sẵn có</h2>
+        <div id="docList" class="muted">Đang tải danh sách...</div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    function setSample(text) {
+      document.getElementById("questionInput").value = text;
+    }
+
+    async function loadHealthAndDocs() {
+      const badge = document.getElementById("healthBadge");
+      try {
+        const res = await fetch("/health/ready");
+        const data = await res.json();
+        const db = data.database || {};
+        if (db.reachable && db.pgvector) {
+          badge.textContent = "Neon PostgreSQL + pgvector: Sẵn sàng";
+          badge.className = "badge ok";
+        } else {
+          badge.textContent = "Chế độ Local (chưa kết nối DB)";
+          badge.className = "badge warn";
+        }
+      } catch {
+        badge.textContent = "Lỗi kết nối";
+        badge.className = "badge warn";
+      }
+
+      try {
+        const dRes = await fetch("/api/v1/ingestion/documents");
+        const dData = await dRes.json();
+        const list = (dData.documents || []).map(f => `<div>• <code>${f}</code></div>`).join("");
+        document.getElementById("docList").innerHTML = list || "Không có tài liệu.";
+      } catch {
+        document.getElementById("docList").textContent = "Không tải được danh sách.";
+      }
+    }
+
+    async function askQuestion() {
+      const q = document.getElementById("questionInput").value.trim();
+      const box = document.getElementById("askResult");
+      const btn = document.getElementById("askBtn");
+      if (!q) { box.innerHTML = '<div class="answer-box">Vui lòng nhập câu hỏi.</div>'; return; }
+      btn.disabled = true;
+      box.innerHTML = '<div class="muted" style="margin-top:10px">Đang truy xuất bằng chứng và kiểm chứng trích dẫn...</div>';
+      try {
+        const res = await fetch("/api/v1/rag/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question: q, top_k: 3 })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          box.innerHTML = `<div style="margin-top:10px"><span class="status-pill pill-error">${data.error_code || res.status}</span> ${data.message || ""}</div>`;
+          return;
+        }
+        const pillCls = data.status === "verified" ? "pill-verified" : "pill-insufficient";
+        const claimsHtml = (data.verified_claims || []).map(c =>
+          `<div class="citation">
+            <div><strong>Nguồn:</strong> <code>${c.source_file}#chunk-${c.chunk_index}</code> (vị trí ký tự <code>${c.start_position}–${c.end_position}</code>)</div>
+            <div><strong>Trích nguyên văn:</strong> "${c.quote}"</div>
+          </div>`
+        ).join("");
+        const rejCount = (data.rejected_claims || []).length;
+        box.innerHTML = `
+          <div style="margin-top:12px">
+            <span class="status-pill ${pillCls}">Trạng thái: ${data.status}</span>
+            <span class="muted" style="margin-left:8px">Tỷ lệ kiểm chứng: ${Math.round((data.verification_ratio || 0) * 100)}% | Bị loại do thiếu bằng chứng: ${rejCount}</span>
+          </div>
+          <div class="answer-box">${data.answer}</div>
+          ${claimsHtml}
+        `;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function uploadTxt() {
+      const fileInput = document.getElementById("fileInput");
+      const out = document.getElementById("uploadResult");
+      if (!fileInput.files.length) { out.textContent = "Hãy chọn 1 file .txt trước."; return; }
+      const form = new FormData();
+      form.append("file", fileInput.files[0]);
+      form.append("chunk_size", document.getElementById("chunkSize").value);
+      form.append("chunk_overlap", document.getElementById("chunkOverlap").value);
+      const res = await fetch("/api/v1/ingestion/upload", { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok) {
+        out.innerHTML = `<span class="status-pill pill-error">${data.error_code}</span> ${data.message}`;
+        return;
+      }
+      out.innerHTML = `<strong>${data.source_file}</strong>: ${data.total_chunks} chunks (${data.cleaned_char_count} ký tự sau làm sạch).`;
+    }
+
+    loadHealthAndDocs();
+  </script>
+</body>
+</html>

@@ -21,6 +21,14 @@ def test_health_endpoint() -> None:
     assert data["module"] == "Document Ingestion & Chunking"
 
 
+def test_demo_ui_root_returns_html() -> None:
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    assert "Trustworthy Enterprise RAG Platform" in response.text
+
+
 def test_list_mock_documents_returns_five_abc_files() -> None:
     response = client.get("/api/v1/ingestion/documents")
 

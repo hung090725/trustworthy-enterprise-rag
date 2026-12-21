@@ -1,12 +1,13 @@
 """FastAPI application entry point for Document Ingestion & Chunking Module."""
 
+from pathlib import Path
 import logging
 import re
 import uuid
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from app.api.routes import router as ingestion_router
 from app.api.schemas import ErrorResponse, HealthResponse
@@ -92,6 +93,11 @@ def create_app() -> FastAPI:
             "database": db_status,
             "auth_enabled": settings.auth_enabled,
         }
+
+    @application.get("/", include_in_schema=False)
+    def serve_demo_ui() -> FileResponse:
+        """Serve the built-in lightweight Web UI for interactive demo."""
+        return FileResponse(Path(__file__).resolve().parent / "app" / "static" / "index.html")
 
     application.include_router(ingestion_router)
     application.include_router(rag_router)

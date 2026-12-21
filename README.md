@@ -2,7 +2,7 @@
 
 > **Nền tảng AI tri thức doanh nghiệp có kiểm chứng, bảo mật và đánh giá chất lượng**  
 > Kiến trúc: **Modular Monolith (Python 3.11+ / FastAPI / SQLAlchemy / PostgreSQL 16 + pgvector 768d / Gemini & Ollama)**  
-> Trạng thái kiểm chứng hiện tại: **177/177 Pytest PASS** (`python -m pytest -q`) · **Alembic `0004_fts_tsvector_gin` (head)** trên Neon PostgreSQL
+> Trạng thái kiểm chứng hiện tại: **181/181 Pytest PASS** (`python -m pytest -q`) · **Alembic `0006_rag_app_user_nobypassrls` (head)** trên Neon PostgreSQL (22 bảng `FORCE ROW LEVEL SECURITY`)
 
 ---
 

@@ -160,24 +160,13 @@ async function askQuestion() {
       <div class="answer-box">${escapeHtml(data.answer)}</div>
       <div class="row" id="feedbackRow">
         <span class="muted">Đánh giá câu trả lời:</span>
-        <button class="secondary" data-feedback="helpful">Hữu ích</button>
-        <button class="secondary" data-feedback="inaccurate">Chưa chính xác</button>
+        <button class="secondary" data-feedback="helpful" data-msg-id="${escapeHtml(data.message_id || "")}">Hữu ích</button>
+        <button class="secondary" data-feedback="inaccurate" data-msg-id="${escapeHtml(data.message_id || "")}">Chưa chính xác</button>
       </div>
       ${claimsHtml}
     `;
     CHAT_HISTORY.unshift({ q, status: data.status, answer: data.answer });
-    document.getElementById("chatHistoryBox").innerHTML =
-      "<strong>Lịch sử hội thoại phiên (" +
-      CHAT_HISTORY.length +
-      "):</strong>" +
-      CHAT_HISTORY.slice(0, 5)
-        .map(
-          (h) =>
-            `<div class="citation"><strong>Q:</strong> ${escapeHtml(h.q)} <span class="status-pill">${escapeHtml(
-              h.status
-            )}</span></div>`
-        )
-        .join("");
+    renderChatHistory(CHAT_HISTORY);
   } catch {
     box.innerHTML = renderErrorWithRetry("Lỗi kết nối mạng hoặc máy chủ không phản hồi.", "askQuestion");
   } finally {
@@ -185,12 +174,57 @@ async function askQuestion() {
   }
 }
 
-function recordFeedback(rating) {
+function renderChatHistory(items) {
+  const box = document.getElementById("chatHistoryBox");
+  if (!items || !items.length) {
+    box.textContent = "Chưa có lịch sử hội thoại.";
+    return;
+  }
+  box.innerHTML =
+    "<strong>Lịch sử hội thoại (" +
+    items.length +
+    "):</strong>" +
+    items
+      .slice(0, 6)
+      .map(
+        (h) =>
+          `<div class="citation"><strong>Q:</strong> ${escapeHtml(
+            h.question || h.q || ""
+          )} <span class="status-pill">${escapeHtml(h.status || "")}</span></div>`
+      )
+      .join("");
+}
+
+async function loadChatHistory() {
+  try {
+    const p = selectedProfile();
+    const res = await fetch(
+      `/api/v1/rag/history?tenant_slug=${encodeURIComponent(p.tenant_slug)}`,
+      { headers: authHeaders() }
+    );
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.items && data.items.length) renderChatHistory(data.items);
+  } catch {}
+}
+
+async function recordFeedback(rating, msgId) {
   const row = document.getElementById("feedbackRow");
+  const numericRating = rating === "helpful" ? 1 : -1;
+  if (msgId) {
+    try {
+      const p = selectedProfile();
+      await fetch(`/api/v1/rag/feedback?tenant_slug=${encodeURIComponent(p.tenant_slug)}`, {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ message_id: msgId, rating: numericRating }),
+      });
+    } catch {}
+  }
   if (row) {
-    row.innerHTML = `<span class="status-pill pill-verified">Đã ghi nhận phản hồi phiên: ${escapeHtml(
-      rating
-    )}</span>`;
+    row.innerHTML = `<span class="status-pill pill-verified">Đã lưu phản hồi (${
+      msgId ? "PostgreSQL" : "phiên"
+    }): ${escapeHtml(rating)}</span>`;
   }
 }
 
@@ -503,12 +537,12 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!(target instanceof HTMLElement)) return;
     if (target.dataset.docId) viewDoc(target.dataset.docId);
     if (target.dataset.page) loadDocuments(Number(target.dataset.page));
-    if (target.dataset.feedback) recordFeedback(target.dataset.feedback);
+    if (target.dataset.feedback) recordFeedback(target.dataset.feedback, target.dataset.msgId || "");
     if (target.dataset.retry === "askQuestion") askQuestion();
     if (target.dataset.retry === "uploadDoc") uploadDoc();
     if (target.dataset.retry === "loadDocuments") loadDocuments(DOC_PAGE);
     if (target.dataset.retry === "runEvalSummary") runEvalSummary();
   });
 
-  loadInit();
+  loadInit().then(() => loadChatHistory());
 });

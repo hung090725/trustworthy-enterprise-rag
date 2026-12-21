@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.exceptions import AuthenticationError
+from app.core.mailer import send_password_reset_email
 from app.core.security import (
     AuthenticatedUser,
     create_access_token,
@@ -216,7 +217,8 @@ def request_password_reset(payload: PasswordResetRequest) -> dict[str, str]:
                 .where(Tenant.slug == slug, User.email == email, User.is_active.is_(True))
             ).scalar_one_or_none()
             if user_row is not None:
-                password_reset_store.create_token(str(user_row.id), str(user_row.tenant_id))
+                raw_reset = password_reset_store.create_token(str(user_row.id), str(user_row.tenant_id))
+                send_password_reset_email(to_email=user_row.email, reset_token=raw_reset, tenant_slug=slug)
     return {"status": "If the account exists, a password reset instruction has been issued."}
 
 

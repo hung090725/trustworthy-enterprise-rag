@@ -36,10 +36,12 @@ from app.ingestion.chunker import validate_chunk_config
 from app.ingestion.loader import extract_text_from_bytes
 from app.ingestion.pipeline import IngestionPipeline, IngestionResult
 from app.ingestion.security_scan import sanitize_filename
+from app.ingestion.state_machine import IngestionJobManager
 from app.rag.service import resolve_request_user
 
 router = APIRouter(prefix="/api/v1/ingestion", tags=["Document Ingestion"])
 _UPLOAD_READ_CHUNK_BYTES = 64 * 1024  # 64 KB streaming buffer to avoid unbounded RAM spikes
+ingestion_job_manager = IngestionJobManager(max_workers=2)
 _WRITE_ROLES = frozenset({"super_admin", "org_admin", "admin", "department_manager", "employee", "editor"})
 _TENANT_ADMIN_ROLES = frozenset({"super_admin", "org_admin", "admin"})
 
@@ -241,6 +243,8 @@ async def upload_and_ingest_document(
     tenant_slug: str = Form(default="abc-corp", description="Demo tenant slug (ignored when AUTH_ENABLED=true)"),
     classification: str = Form(default="internal", description="public | internal | confidential | restricted"),
     department: str | None = Form(default=None, description="Optional owning department for RBAC grants"),
+    background: bool = Form(default=False, description="Run chunking, embedding, and persistence in background worker"),
+    enable_ocr: bool = Form(default=False, description="Enable Gemini Vision OCR fallback for scanned PDFs"),
     user: AuthenticatedUser = Depends(resolve_request_user),
 ) -> IngestResponse:
     """Upload a document via multipart/form-data, verify RBAC/tenant, extract & clean text, chunk, and optionally store in PostgreSQL."""
@@ -278,7 +282,64 @@ async def upload_and_ingest_document(
     if len(raw_bytes) == 0:
         raise EmptyDocumentError(f"Uploaded file '{filename}' is empty (0 bytes).")
 
-    decoded_text = extract_text_from_bytes(raw_bytes, extension, filename)
+    if background:
+        import hashlib as _hashlib
+
+        idem_key = _hashlib.sha256(raw_bytes).hexdigest()
+        job, _created = ingestion_job_manager.enqueue(
+            tenant_id=user.tenant_id,
+            source_file=filename,
+            idempotency_key=idem_key,
+        )
+
+        def _bg_worker(_job_rec):
+            txt = extract_text_from_bytes(raw_bytes, extension, filename, enable_ocr=enable_ocr)
+            res = IngestionPipeline().process_raw_text(
+                raw_text=txt,
+                source_file=filename,
+                chunk_size=resolved_size,
+                chunk_overlap=resolved_overlap,
+                chunk_strategy=chunk_strategy,
+            )
+            created_doc_id: str | None = None
+            if persist_to_db and settings.database_url:
+                vecs = create_embedding_provider().embed([c.content for c in res.chunks])
+                SessionLocal = get_session_factory()
+                with SessionLocal() as session:
+                    slug = tenant_slug.strip().lower() or "abc-corp"
+                    t_row = session.execute(select(Tenant).where(Tenant.slug == slug)).scalar_one_or_none()
+                    if t_row is not None:
+                        d_obj, _ = DocumentRepository(session).save_ingested_document(
+                            tenant_id=t_row.id,
+                            result=res,
+                            raw_content_for_hash=txt,
+                            classification=clean_classification,
+                            department=clean_dept,
+                            created_by_user_id=_optional_uuid(user.user_id),
+                            embeddings=vecs,
+                            request_id="bg-upload",
+                        )
+                        session.commit()
+                        created_doc_id = str(d_obj.id)
+            return created_doc_id, res.total_chunks
+
+        ingestion_job_manager.submit_background(job.job_id, _bg_worker)
+        return IngestResponse(
+            source_file=filename,
+            original_char_count=len(raw_bytes),
+            cleaned_char_count=0,
+            total_chunks=0,
+            chunk_size=resolved_size,
+            chunk_overlap=resolved_overlap,
+            chunks=[],
+            persisted_to_db=False,
+            document_id=None,
+            classification=clean_classification,
+            job_id=job.job_id,
+            job_status=job.state.value,
+        )
+
+    decoded_text = extract_text_from_bytes(raw_bytes, extension, filename, enable_ocr=enable_ocr)
 
     pipeline = IngestionPipeline()
     result = pipeline.process_raw_text(
@@ -365,6 +426,27 @@ async def upload_and_ingest_document(
         document_id=doc_id,
         classification=clean_classification if persisted else None,
     )
+
+
+@router.get("/jobs/{job_id}", summary="Check background ingestion job progress")
+def get_background_job_status(
+    job_id: str,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    """Return tenant-isolated status of a background ingestion job."""
+    job = ingestion_job_manager.get(job_id)
+    if job is None or job.tenant_id != user.tenant_id:
+        raise DocumentNotFoundError("Ingestion job not found.")
+    return {
+        "job_id": job.job_id,
+        "source_file": job.source_file,
+        "state": job.state.value,
+        "attempt": job.attempt,
+        "total_chunks": job.total_chunks,
+        "processed_chunks": job.processed_chunks,
+        "document_id": job.document_id,
+        "last_error": job.last_error,
+    }
 
 
 @router.post(

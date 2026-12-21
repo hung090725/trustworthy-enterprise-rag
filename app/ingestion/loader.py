@@ -1,6 +1,7 @@
 """Document loader module supporting TXT, MD, HTML, CSV, PDF, and DOCX with security scanning."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 import csv
 from dataclasses import dataclass
 from html.parser import HTMLParser
@@ -161,6 +162,8 @@ def extract_text_from_bytes(
     *,
     max_pages: int = DEFAULT_MAX_PDF_PAGES,
     max_extracted_chars: int = DEFAULT_MAX_EXTRACTED_CHARS,
+    enable_ocr: bool = False,
+    ocr_fn: Callable[[bytes, str], str] | None = None,
 ) -> str:
     """Security-scan and extract text from .txt, .md, .html, .htm, .csv, .pdf, or .docx bytes."""
     ext = extension.lower()
@@ -192,7 +195,15 @@ def extract_text_from_bytes(
                 pages.append(f"[[PAGE:{page_num}]]\n{page_text}")
         content = "\n\n".join(pages)
         if not content.strip():
-            raise EmptyDocumentError(f"PDF document '{filename}' contains no extractable text.")
+            if enable_ocr:
+                if ocr_fn is not None:
+                    content = ocr_fn(raw_bytes, filename).strip()
+                else:
+                    from app.ingestion.ocr import extract_pdf_text_via_gemini_ocr
+
+                    content = extract_pdf_text_via_gemini_ocr(raw_bytes, filename).strip()
+            if not content.strip():
+                raise EmptyDocumentError(f"PDF document '{filename}' contains no extractable text.")
     elif ext == ".docx":
         try:
             doc = DocxFile(io.BytesIO(raw_bytes))

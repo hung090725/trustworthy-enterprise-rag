@@ -85,6 +85,21 @@ class AskResponse(VerifyClaimsResponse):
     active_tenant: str = ""
     active_role: str = ""
     active_department: str | None = None
+    conversation_id: str | None = None
+    message_id: str | None = None
+
+
+class FeedbackRequest(BaseModel):
+    message_id: str = Field(..., min_length=1, max_length=64)
+    rating: int = Field(..., description="+1 for helpful, -1 for inaccurate")
+    comment: str | None = Field(default=None, max_length=500)
+
+    @field_validator("rating")
+    @classmethod
+    def _validate_rating(cls, value: int) -> int:
+        if value not in (-1, 1):
+            raise ValueError("rating must be 1 or -1")
+        return value
 
 
 class DemoProfileSchema(BaseModel):

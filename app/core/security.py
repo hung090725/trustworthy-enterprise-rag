@@ -160,6 +160,9 @@ class LoginProtectionGuard:
     def check_allowed(self, subject_key: str) -> None:
         """Raise AuthenticationError if the subject is currently locked out."""
         now = self._clock()
+        if self._clock is time.monotonic and settings.database_url:
+            if self._db_is_locked(subject_key, now):
+                raise AuthenticationError("Account temporarily locked due to repeated failed login attempts.")
         with self._lock:
             locked_until = self._locked_until.get(subject_key)
             if locked_until is not None:
@@ -170,6 +173,8 @@ class LoginProtectionGuard:
     def record_failure(self, subject_key: str) -> None:
         """Record a failed login attempt and lock out if threshold is reached."""
         now = self._clock()
+        if self._clock is time.monotonic and settings.database_url:
+            self._db_record_failure(subject_key, now)
         with self._lock:
             bucket = self._failures.setdefault(subject_key, deque())
             while bucket and (now - bucket[0]) > self.window_seconds:
@@ -181,6 +186,8 @@ class LoginProtectionGuard:
 
     def record_success(self, subject_key: str) -> None:
         """Reset failure counters after a successful login."""
+        if self._clock is time.monotonic and settings.database_url:
+            self._db_clear_subject(subject_key)
         with self._lock:
             self._failures.pop(subject_key, None)
             self._locked_until.pop(subject_key, None)
@@ -189,6 +196,65 @@ class LoginProtectionGuard:
         with self._lock:
             self._failures.clear()
             self._locked_until.clear()
+
+    @staticmethod
+    def _db_is_locked(subject_key: str, now: float) -> bool:
+        try:
+            from sqlalchemy import text
+            from app.db.session import get_session_factory
+
+            SessionLocal = get_session_factory()
+            with SessionLocal() as session:
+                locked = session.execute(
+                    text("SELECT locked_until FROM auth_login_attempts WHERE subject_key = :k"),
+                    {"k": subject_key},
+                ).scalar_one_or_none()
+                return locked is not None and float(locked) > now
+        except Exception:
+            return False
+
+    def _db_record_failure(self, subject_key: str, now: float) -> None:
+        try:
+            from sqlalchemy import text
+            from app.db.session import get_session_factory
+
+            SessionLocal = get_session_factory()
+            with SessionLocal() as session:
+                row = session.execute(
+                    text("SELECT failure_count, window_started_at FROM auth_login_attempts WHERE subject_key = :k"),
+                    {"k": subject_key},
+                ).first()
+                if row is None or (now - float(row[1])) > self.window_seconds:
+                    count, w_start = 1, now
+                else:
+                    count, w_start = int(row[0]) + 1, float(row[1])
+                locked_until = (now + self.lockout_seconds) if count >= self.max_attempts else None
+                if locked_until is not None:
+                    count = 0
+                session.execute(
+                    text(
+                        "INSERT INTO auth_login_attempts (subject_key, failure_count, window_started_at, locked_until) "
+                        "VALUES (:k, :c, :w, :l) "
+                        "ON CONFLICT (subject_key) DO UPDATE SET failure_count = :c, window_started_at = :w, locked_until = :l"
+                    ),
+                    {"k": subject_key, "c": count, "w": w_start, "l": locked_until},
+                )
+                session.commit()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _db_clear_subject(subject_key: str) -> None:
+        try:
+            from sqlalchemy import text
+            from app.db.session import get_session_factory
+
+            SessionLocal = get_session_factory()
+            with SessionLocal() as session:
+                session.execute(text("DELETE FROM auth_login_attempts WHERE subject_key = :k"), {"k": subject_key})
+                session.commit()
+        except Exception:
+            pass
 
 
 login_protection_guard = LoginProtectionGuard()
@@ -212,6 +278,10 @@ class ApiRateLimiter:
 
     def allow(self, key: str) -> bool:
         now = self._clock()
+        if self._clock is time.monotonic and settings.database_url:
+            db_res = self._db_allow(key, now)
+            if db_res is not None:
+                return db_res
         with self._lock:
             bucket = self._hits.setdefault(key, deque())
             while bucket and (now - bucket[0]) > self.window_seconds:
@@ -220,6 +290,35 @@ class ApiRateLimiter:
                 return False
             bucket.append(now)
             return True
+
+    def _db_allow(self, key: str, now: float) -> bool | None:
+        try:
+            from sqlalchemy import text
+            from app.db.session import get_session_factory
+
+            SessionLocal = get_session_factory()
+            with SessionLocal() as session:
+                row = session.execute(
+                    text("SELECT hit_count, window_started_at FROM api_rate_limits WHERE rate_key = :k"),
+                    {"k": key},
+                ).first()
+                if row is None or (now - float(row[1])) > self.window_seconds:
+                    new_count, w_start = 1, now
+                else:
+                    if int(row[0]) >= self.max_requests:
+                        return False
+                    new_count, w_start = int(row[0]) + 1, float(row[1])
+                session.execute(
+                    text(
+                        "INSERT INTO api_rate_limits (rate_key, hit_count, window_started_at) VALUES (:k, :c, :w) "
+                        "ON CONFLICT (rate_key) DO UPDATE SET hit_count = :c, window_started_at = :w"
+                    ),
+                    {"k": key, "c": new_count, "w": w_start},
+                )
+                session.commit()
+                return True
+        except Exception:
+            return None
 
     def clear(self) -> None:
         with self._lock:
@@ -262,10 +361,14 @@ class SessionRegistry:
         )
         with self._lock:
             self._sessions[jti] = sess
+        self._db_register(sess)
         return sess
 
     def list_for_user(self, user_id: str, tenant_id: str) -> list[ActiveSession]:
         now = int(time.time())
+        db_sessions = self._db_list_for_user(user_id, tenant_id, now)
+        if db_sessions is not None:
+            return [s for s in db_sessions if not token_revocation_store.is_revoked(s.jti)]
         with self._lock:
             return [
                 s
@@ -278,13 +381,100 @@ class SessionRegistry:
 
     def revoke_all_for_user(self, user_id: str, tenant_id: str) -> int:
         count = 0
+        db_sessions = self._db_list_for_user(user_id, tenant_id, 0)
+        if db_sessions:
+            for s in db_sessions:
+                token_revocation_store.revoke(s.jti, s.expires_at)
+                count += 1
+            self._db_delete_for_user(user_id, tenant_id)
         with self._lock:
             for jti, s in list(self._sessions.items()):
                 if s.user_id == user_id and s.tenant_id == tenant_id:
                     token_revocation_store.revoke(jti, s.expires_at)
                     del self._sessions[jti]
-                    count += 1
+                    if not db_sessions:
+                        count += 1
         return count
+
+    @staticmethod
+    def _db_register(sess: ActiveSession) -> None:
+        if not settings.database_url:
+            return
+        try:
+            from sqlalchemy import text
+            from app.db.session import get_session_factory
+
+            SessionLocal = get_session_factory()
+            with SessionLocal() as session:
+                session.execute(
+                    text(
+                        "INSERT INTO auth_sessions (session_id, user_id, tenant_id, role, jti, issued_at, expires_at) "
+                        "VALUES (:sid, :uid, :tid, :role, :jti, :iat, :exp) "
+                        "ON CONFLICT (session_id) DO UPDATE SET expires_at = EXCLUDED.expires_at"
+                    ),
+                    {
+                        "sid": sess.session_id,
+                        "uid": sess.user_id,
+                        "tid": sess.tenant_id,
+                        "role": sess.role,
+                        "jti": sess.jti,
+                        "iat": sess.issued_at,
+                        "exp": sess.expires_at,
+                    },
+                )
+                session.commit()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _db_list_for_user(user_id: str, tenant_id: str, now: int) -> list[ActiveSession] | None:
+        if not settings.database_url:
+            return None
+        try:
+            from sqlalchemy import text
+            from app.db.session import get_session_factory
+
+            SessionLocal = get_session_factory()
+            with SessionLocal() as session:
+                rows = session.execute(
+                    text(
+                        "SELECT session_id, user_id, tenant_id, role, jti, issued_at, expires_at "
+                        "FROM auth_sessions WHERE user_id = :uid AND tenant_id = :tid AND expires_at > :now"
+                    ),
+                    {"uid": user_id, "tid": tenant_id, "now": now},
+                ).all()
+                return [
+                    ActiveSession(
+                        session_id=r[0],
+                        user_id=r[1],
+                        tenant_id=r[2],
+                        role=r[3],
+                        jti=r[4],
+                        issued_at=int(r[5]),
+                        expires_at=int(r[6]),
+                    )
+                    for r in rows
+                ]
+        except Exception:
+            return None
+
+    @staticmethod
+    def _db_delete_for_user(user_id: str, tenant_id: str) -> None:
+        if not settings.database_url:
+            return
+        try:
+            from sqlalchemy import text
+            from app.db.session import get_session_factory
+
+            SessionLocal = get_session_factory()
+            with SessionLocal() as session:
+                session.execute(
+                    text("DELETE FROM auth_sessions WHERE user_id = :uid AND tenant_id = :tid"),
+                    {"uid": user_id, "tid": tenant_id},
+                )
+                session.commit()
+        except Exception:
+            pass
 
     def clear(self) -> None:
         with self._lock:
@@ -699,3 +889,33 @@ def can_access_document(
                 return True
 
     return False
+
+
+def resolve_user_permissions(session, user: AuthenticatedUser) -> set[str]:
+    """Resolve dynamic permissions from (user_roles -> role_permissions -> permissions) with safe role fallback."""
+    _DEFAULT_PERMS: dict[str, set[str]] = {
+        "super_admin": {"*"},
+        "org_admin": {"documents:*", "users:read", "audit:read", "eval:run"},
+        "admin": {"documents:*", "users:read", "audit:read", "eval:run"},
+        "department_manager": {"documents:read_dept", "rag:ask", "documents:write"},
+        "employee": {"documents:read_public_internal", "rag:ask", "documents:write"},
+        "viewer": {"documents:read_public_internal", "rag:ask"},
+        "auditor": {"audit:read", "eval:read", "metrics:read"},
+    }
+    try:
+        from sqlalchemy import select
+        from app.db.models import Permission, RolePermission, UserRole
+
+        uid = uuid.UUID(user.user_id)
+        tid = uuid.UUID(user.tenant_id)
+        rows = session.execute(
+            select(Permission.code)
+            .join(RolePermission, RolePermission.permission_id == Permission.id)
+            .join(UserRole, UserRole.role_id == RolePermission.role_id)
+            .where(UserRole.user_id == uid, UserRole.tenant_id == tid)
+        ).scalars().all()
+        if rows:
+            return set(rows)
+    except Exception:
+        pass
+    return set(_DEFAULT_PERMS.get(user.role, set()))

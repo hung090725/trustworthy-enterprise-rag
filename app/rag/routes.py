@@ -7,7 +7,10 @@ from fastapi import APIRouter, Depends
 
 from app.ai.ollama_client import LLMProvider
 from app.api.schemas import ErrorResponse
+from app.core.config import settings
+from app.core.exceptions import DocumentReadError
 from app.core.security import AuthenticatedUser
+from app.db.session import get_session_factory
 from app.evaluation.dashboard import detect_quality_degradation, list_evaluation_runs
 from app.evaluation.regression import run_regression_suite
 from app.rag.evidence_first import (
@@ -16,10 +19,12 @@ from app.rag.evidence_first import (
     _compose_result,
     verify_claims_against_evidence,
 )
+from app.rag.history import list_chat_history, save_message_feedback, save_rag_interaction
 from app.rag.schemas import (
     AskRequest,
     AskResponse,
     DemoProfileSchema,
+    FeedbackRequest,
     RetrievedEvidenceSchema,
     VerifiedCitationSchema,
     VerifyClaimsRequest,
@@ -27,6 +32,7 @@ from app.rag.schemas import (
 )
 from app.rag.service import (
     DEMO_PROFILES,
+    _resolve_tenant_row,
     ask_question,
     get_corpus,
     get_llm,
@@ -153,12 +159,38 @@ def ask_endpoint(
         use_db=payload.use_db,
         tenant_slug=payload.tenant_slug,
     )
+    conv_id: str | None = None
+    msg_id: str | None = None
+    if payload.use_db and settings.database_url:
+        try:
+            SessionLocal = get_session_factory()
+            with SessionLocal() as session:
+                tenant = _resolve_tenant_row(session, user, payload.tenant_slug)
+                if tenant is not None:
+                    db_user = AuthenticatedUser(
+                        user_id=user.user_id,
+                        tenant_id=str(tenant.id),
+                        role=user.role,
+                        department=user.department,
+                        email=user.email,
+                    )
+                    conv_id, msg_id = save_rag_interaction(
+                        session,
+                        user=db_user,
+                        question=payload.question,
+                        result=result,
+                    )
+        except Exception:
+            pass
+
     return AskResponse(
         **_result_fields(result),
         data_source=data_source,
         active_tenant=user.tenant_id,
         active_role=user.role,
         active_department=user.department,
+        conversation_id=conv_id,
+        message_id=msg_id,
         retrieved_evidence=[
             RetrievedEvidenceSchema(
                 evidence_id=hit.candidate.evidence_id,
@@ -174,3 +206,58 @@ def ask_endpoint(
             for hit in hits
         ],
     )
+
+
+@router.get("/history", summary="List persisted RAG chat history for current tenant/user")
+def rag_history_endpoint(
+    user: AuthenticatedUser = Depends(resolve_request_user),
+    tenant_slug: str = "abc-corp",
+) -> dict[str, object]:
+    if not settings.database_url:
+        return {"items": []}
+    SessionLocal = get_session_factory()
+    with SessionLocal() as session:
+        tenant = _resolve_tenant_row(session, user, tenant_slug)
+        if tenant is None:
+            return {"items": []}
+        db_user = AuthenticatedUser(
+            user_id=user.user_id,
+            tenant_id=str(tenant.id),
+            role=user.role,
+            department=user.department,
+            email=user.email,
+        )
+        return {"items": list_chat_history(session, user=db_user, limit=15)}
+
+
+@router.post("/feedback", summary="Save user feedback (+1/-1) for a persisted RAG message")
+def rag_feedback_endpoint(
+    payload: FeedbackRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+    tenant_slug: str = "abc-corp",
+) -> dict[str, str]:
+    if not settings.database_url:
+        return {"status": "recorded_in_session", "feedback_id": ""}
+    SessionLocal = get_session_factory()
+    with SessionLocal() as session:
+        tenant = _resolve_tenant_row(session, user, tenant_slug)
+        if tenant is None:
+            raise DocumentReadError("Tenant not found.")
+        db_user = AuthenticatedUser(
+            user_id=user.user_id,
+            tenant_id=str(tenant.id),
+            role=user.role,
+            department=user.department,
+            email=user.email,
+        )
+        try:
+            fb_id = save_message_feedback(
+                session,
+                user=db_user,
+                message_id=payload.message_id,
+                rating=payload.rating,
+                comment=payload.comment,
+            )
+        except ValueError as exc:
+            raise DocumentReadError(str(exc)) from exc
+        return {"status": "persisted", "feedback_id": fb_id}

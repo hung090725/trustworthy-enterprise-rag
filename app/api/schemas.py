@@ -61,6 +61,8 @@ class IngestResponse(BaseModel):
     persisted_to_db: bool = False
     document_id: str | None = None
     classification: str | None = None
+    job_id: str | None = None
+    job_status: str = "completed"
 
 
 class DocumentListResponse(BaseModel):

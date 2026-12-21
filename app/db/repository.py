@@ -145,7 +145,11 @@ class DocumentRepository:
         docs = (
             self.session.execute(
                 select(Document)
-                .where(Document.tenant_id == tid, Document.status != "archived")
+                .where(
+                    Document.tenant_id == tid,
+                    Document.status != "archived",
+                    Document.deleted_at.is_(None),
+                )
                 .options(selectinload(Document.access_grants))
             )
             .scalars()

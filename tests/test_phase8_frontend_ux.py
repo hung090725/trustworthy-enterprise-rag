@@ -34,6 +34,8 @@ def test_portal_ui_uses_strict_csp_external_js_and_xss_escaping() -> None:
     assert "Hướng dẫn sử dụng" in html
     assert 'id="bgUploadToggle"' in html
     assert 'id="ocrUploadToggle"' in html
+    assert 'id="smartTooltip"' in html
+    assert 'data-help="' in html
 
     assert client.get("/static/styles.css").status_code == 200
 

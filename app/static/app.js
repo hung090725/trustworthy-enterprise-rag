@@ -172,7 +172,7 @@ async function askQuestion() {
     const claimsHtml = (data.verified_claims || [])
       .map(
         (c) =>
-          `<div class="citation">
+          `<div class="citation" data-help="Trích dẫn đã được backend đối chiếu khớp nguyên văn với tài liệu nguồn.">
             <div><strong>Citation Viewer:</strong> <code>${escapeHtml(
               c.source_location || c.source_file + "#chunk-" + c.chunk_index
             )}</code> <span class="status-pill">${escapeHtml(c.evidence_type || "direct_evidence")}</span></div>
@@ -198,8 +198,8 @@ async function askQuestion() {
       <div class="answer-box">${escapeHtml(data.answer)}</div>
       <div class="row" id="feedbackRow">
         <span class="muted">Đánh giá câu trả lời:</span>
-        <button class="secondary" data-feedback="helpful" data-msg-id="${escapeHtml(data.message_id || "")}">Hữu ích</button>
-        <button class="secondary" data-feedback="inaccurate" data-msg-id="${escapeHtml(data.message_id || "")}">Chưa chính xác</button>
+        <button class="secondary" data-feedback="helpful" data-msg-id="${escapeHtml(data.message_id || "")}" data-help="Đánh dấu câu trả lời chính xác (+1) và lưu vào bảng feedback trong PostgreSQL.">Hữu ích</button>
+        <button class="secondary" data-feedback="inaccurate" data-msg-id="${escapeHtml(data.message_id || "")}" data-help="Báo cáo câu trả lời chưa chính xác (-1) để lưu vào bảng feedback phục vụ rà soát.">Chưa chính xác</button>
       </div>
       ${claimsHtml}
     `;
@@ -337,7 +337,7 @@ async function loadDocuments(page = 1) {
               d.classification
             )}</span></td><td>${escapeHtml(d.department || "-")}</td><td><button class="secondary" data-doc-id="${escapeHtml(
               d.id
-            )}">Chi tiết</button></td></tr>`
+            )}" data-help="Mở xem metadata và 5 chunk đầu tiên của tài liệu này (có kiểm tra quyền RBAC).">Chi tiết</button></td></tr>`
         )
         .join("") +
       `</table>`;
@@ -614,4 +614,59 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   loadInit().then(() => loadChatHistory());
+
+  const tip = document.getElementById("smartTooltip");
+  const helpTextEl = document.getElementById("hoverHelpText");
+  const defaultHelp =
+    "Di chuột vào bất kỳ nút, ô nhập liệu hay chỉ số nào để xem hướng dẫn chi tiết ngay lập tức.";
+
+  function positionTooltip(clientX, clientY) {
+    if (!tip) return;
+    const pad = 14;
+    const rect = tip.getBoundingClientRect();
+    let left = clientX + pad;
+    let top = clientY + pad;
+    if (left + rect.width > window.innerWidth - 10) left = Math.max(10, clientX - rect.width - pad);
+    if (top + rect.height > window.innerHeight - 10) top = Math.max(10, clientY - rect.height - pad);
+    tip.style.left = left + "px";
+    tip.style.top = top + "px";
+  }
+
+  function showHelp(msg, x, y) {
+    if (helpTextEl) helpTextEl.textContent = msg;
+    if (tip) {
+      tip.textContent = msg;
+      tip.classList.add("visible");
+      tip.setAttribute("aria-hidden", "false");
+      if (typeof x === "number" && typeof y === "number") positionTooltip(x, y);
+    }
+  }
+
+  function hideHelp() {
+    if (helpTextEl) helpTextEl.textContent = defaultHelp;
+    if (tip) {
+      tip.classList.remove("visible");
+      tip.setAttribute("aria-hidden", "true");
+    }
+  }
+
+  document.body.addEventListener("mouseover", (e) => {
+    const el = e.target instanceof Element ? e.target.closest("[data-help]") : null;
+    if (el) showHelp(el.getAttribute("data-help") || defaultHelp, e.clientX, e.clientY);
+  });
+  document.body.addEventListener("mousemove", (e) => {
+    if (tip && tip.classList.contains("visible")) positionTooltip(e.clientX, e.clientY);
+  });
+  document.body.addEventListener("mouseout", (e) => {
+    const el = e.target instanceof Element ? e.target.closest("[data-help]") : null;
+    if (el) hideHelp();
+  });
+  document.body.addEventListener("focusin", (e) => {
+    const el = e.target instanceof Element ? e.target.closest("[data-help]") : null;
+    if (el) {
+      const r = el.getBoundingClientRect();
+      showHelp(el.getAttribute("data-help") || defaultHelp, r.left, r.bottom + 4);
+    }
+  });
+  document.body.addEventListener("focusout", hideHelp);
 });

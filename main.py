@@ -143,15 +143,34 @@ def create_app() -> FastAPI:
         )
 
     @application.get("/health/ready", tags=["Health"])
-    def readiness_check() -> dict[str, object]:
-        """Return readiness status including PostgreSQL + pgvector availability."""
+    def readiness_check() -> JSONResponse:
+        """Return readiness status; staging/production strictly require reachable PostgreSQL + pgvector."""
         db_status = check_database_health()
-        overall = "ready" if (not db_status["configured"] or (db_status["reachable"] and db_status["pgvector"])) else "degraded"
-        return {
-            "status": overall,
-            "database": db_status,
-            "auth_enabled": settings.auth_enabled,
-        }
+        is_prod_like = settings.app_env in {"staging", "production"}
+        db_ready = bool(db_status["configured"] and db_status["reachable"] and db_status["pgvector"])
+
+        if is_prod_like:
+            status_text = "ready" if db_ready else "not_ready"
+            http_code = 200 if db_ready else 503
+        elif not db_status["configured"]:
+            status_text = "demo_ready"
+            http_code = 200
+        elif db_ready:
+            status_text = "ready"
+            http_code = 200
+        else:
+            status_text = "degraded"
+            http_code = 503
+
+        return JSONResponse(
+            status_code=http_code,
+            content={
+                "status": status_text,
+                "app_env": settings.app_env,
+                "database": db_status,
+                "auth_enabled": settings.auth_enabled,
+            },
+        )
 
     @application.get("/metrics", tags=["Observability"])
     def get_metrics() -> dict[str, object]:

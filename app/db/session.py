@@ -60,18 +60,26 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def set_tenant_context(session: Session, tenant_id: str) -> None:
-    """Bind the active tenant ID to the current PostgreSQL transaction for RLS policies."""
+    """Bind tenant ID and drop to NOBYPASSRLS role rag_app_user (if present) for strict DB RLS."""
     session.execute(
         text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"),
         {"tenant_id": tenant_id},
     )
+    bind = session.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        has_app_role = session.execute(
+            text("SELECT 1 FROM pg_roles WHERE rolname = 'rag_app_user'")
+        ).scalar_one_or_none()
+        if has_app_role:
+            session.execute(text("SET LOCAL ROLE rag_app_user"))
 
 
 def reset_tenant_context(session: Session) -> None:
-    """Clear app.current_tenant_id before returning a pooled PostgreSQL connection."""
+    """Clear app.current_tenant_id and reset role before returning a pooled PostgreSQL connection."""
     bind = session.get_bind()
     if bind is not None and bind.dialect.name == "postgresql":
         try:
+            session.execute(text("RESET ROLE"))
             session.execute(text("SELECT set_config('app.current_tenant_id', '', true)"))
         except Exception:
             pass

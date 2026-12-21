@@ -464,3 +464,47 @@ class TestPhase8SecurityEngineering:
         )
         assert r_ok.status_code == 200
         assert r_ok.json()["persisted_to_db"] is True
+
+    def test_health_ready_distinguishes_demo_and_production_and_rls_migrations(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from pathlib import Path
+        from main import create_app
+
+        # 1. Production without configured DB -> 503 not_ready
+        prod_no_db = replace(
+            settings,
+            app_env="production",
+            auth_enabled=True,
+            jwt_secret_key=_TEST_JWT_SECRET,
+            database_url="",
+        )
+        monkeypatch.setattr("main.settings", prod_no_db)
+        monkeypatch.setattr("main.check_database_health", lambda: {"configured": False, "reachable": False, "pgvector": False})
+        client = TestClient(create_app())
+        r_prod_fail = client.get("/health/ready")
+        assert r_prod_fail.status_code == 503
+        assert r_prod_fail.json()["status"] == "not_ready"
+
+        # 2. Production with DB + pgvector -> 200 ready
+        monkeypatch.setattr("main.check_database_health", lambda: {"configured": True, "reachable": True, "pgvector": True})
+        r_prod_ok = client.get("/health/ready")
+        assert r_prod_ok.status_code == 200
+        assert r_prod_ok.json()["status"] == "ready"
+
+        # 3. Development without DB -> 200 demo_ready (never claims production 'ready')
+        dev_no_db = replace(settings, app_env="development", auth_enabled=False, database_url="")
+        monkeypatch.setattr("main.settings", dev_no_db)
+        monkeypatch.setattr("main.check_database_health", lambda: {"configured": False, "reachable": False, "pgvector": False})
+        r_dev = client.get("/health/ready")
+        assert r_dev.status_code == 200
+        assert r_dev.json()["status"] == "demo_ready"
+
+        # 4. Verify 0005 & 0006 migrations enforce FORCE RLS + NOBYPASSRLS across core tables
+        root = Path(__file__).resolve().parent.parent
+        m5 = (root / "alembic" / "versions" / "0005_complete_rls_and_force.py").read_text(encoding="utf-8")
+        for tbl in ("tenants", "users", "documents", "document_chunks", "document_access_grants", "audit_logs"):
+            assert tbl in m5
+        assert "FORCE ROW LEVEL SECURITY" in m5
+        m6 = (root / "alembic" / "versions" / "0006_rag_app_user_nobypassrls.py").read_text(encoding="utf-8")
+        assert "NOBYPASSRLS" in m6

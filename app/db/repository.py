@@ -328,6 +328,39 @@ class DocumentRepository:
         )
         return [dict(row) for row in rows]
 
+    def delete_document_securely(
+        self,
+        *,
+        user: AuthenticatedUser,
+        document_id: str | uuid.UUID,
+        request_id: str = "system",
+    ) -> bool:
+        """Delete a document scoped strictly to user's tenant and record an audit event."""
+        tid = _to_uuid(user.tenant_id)
+        did = _to_uuid(document_id)
+        self._bind_rls_if_postgres(tid)
+
+        doc = self.session.execute(
+            select(Document).where(Document.id == did, Document.tenant_id == tid)
+        ).scalar_one_or_none()
+        if doc is None:
+            return False
+
+        source_file = doc.source_file
+        self.session.delete(doc)
+        self.record_audit_event(
+            tenant_id=tid,
+            user_id=user.user_id,
+            request_id=request_id,
+            action="document.delete",
+            resource_type="document",
+            resource_id=str(did),
+            outcome="allow",
+            details={"source_file": source_file},
+        )
+        self.session.flush()
+        return True
+
     def record_audit_event(
         self,
         *,

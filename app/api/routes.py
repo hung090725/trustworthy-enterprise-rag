@@ -3,7 +3,7 @@
 from pathlib import Path
 import uuid
 
-from fastapi import APIRouter, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy import select
 
 from app.ai.factory import create_embedding_provider
@@ -20,12 +20,14 @@ from app.api.schemas import (
 from app.core.config import settings
 from app.core.exceptions import (
     AccessDeniedPathError,
+    DocumentNotFoundError,
     DocumentReadError,
     EmptyDocumentError,
     LLMUnavailableError,
     PayloadTooLargeError,
     UnsupportedFormatError,
 )
+from app.core.security import AuthenticatedUser, require_roles
 from app.db.models import Tenant
 from app.db.repository import DocumentRepository
 from app.db.session import get_session_factory
@@ -145,6 +147,36 @@ def ingest_document_file(payload: IngestFileRequest) -> IngestResponse:
         allowed_dir=settings.data_dir,
     )
     return _to_ingest_response(result)
+
+
+@router.delete(
+    "/documents/{document_id}",
+    summary="Securely delete a tenant-owned document (admin/org_admin/super_admin only)",
+)
+def delete_document_endpoint(
+    document_id: str,
+    user: AuthenticatedUser = Depends(require_roles({"super_admin", "org_admin", "admin"})),
+) -> dict[str, str]:
+    """Delete a document strictly inside caller tenant and log the action."""
+    if not settings.database_url:
+        raise DocumentReadError("DATABASE_URL is not configured.")
+    try:
+        parsed_id = uuid.UUID(document_id)
+    except ValueError as exc:
+        raise DocumentReadError("Invalid document_id UUID.") from exc
+
+    SessionLocal = get_session_factory()
+    with SessionLocal() as session:
+        repo = DocumentRepository(session)
+        deleted = repo.delete_document_securely(
+            user=user,
+            document_id=parsed_id,
+            request_id="api-delete",
+        )
+        if not deleted:
+            raise DocumentNotFoundError("Document not found in your organization.")
+        session.commit()
+    return {"status": "deleted", "document_id": str(parsed_id)}
 
 
 @router.post(
@@ -294,3 +326,33 @@ def ingest_raw_text(payload: IngestTextRequest) -> IngestResponse:
         chunk_overlap=payload.chunk_overlap,
     )
     return _to_ingest_response(result)
+
+
+@router.delete(
+    "/documents/{document_id}",
+    summary="Securely delete a tenant-owned document (admin/org_admin/super_admin only)",
+)
+def delete_document_endpoint(
+    document_id: str,
+    user: AuthenticatedUser = Depends(require_roles({"super_admin", "org_admin", "admin"})),
+) -> dict[str, str]:
+    """Delete a document strictly inside caller tenant and log the action."""
+    if not settings.database_url:
+        raise DocumentReadError("DATABASE_URL is not configured.")
+    try:
+        parsed_id = uuid.UUID(document_id)
+    except ValueError as exc:
+        raise DocumentReadError("Invalid document_id UUID.") from exc
+
+    SessionLocal = get_session_factory()
+    with SessionLocal() as session:
+        repo = DocumentRepository(session)
+        deleted = repo.delete_document_securely(
+            user=user,
+            document_id=parsed_id,
+            request_id="api-delete",
+        )
+        if not deleted:
+            raise DocumentNotFoundError("Document not found in your organization.")
+        session.commit()
+    return {"status": "deleted", "document_id": str(parsed_id)}

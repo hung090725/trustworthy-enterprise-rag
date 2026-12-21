@@ -7,6 +7,7 @@ import re
 import unicodedata
 
 from app.ai.ollama_client import LLMProvider
+from app.core.pii import mask_pii
 from app.retrieval.hybrid import EvidenceCandidate
 
 _SYSTEM_PROMPT = (
@@ -35,6 +36,13 @@ _SENSITIVE_OUTPUT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 _NUMERIC_CLAIM_RE = re.compile(r"\b(\d+(?:[.,]\d+)?)\s*(ngày|giờ|phút|tháng|năm|%|triệu|tỷ|days?|hours?)\b", re.IGNORECASE)
+_INFERRED_MARKERS: tuple[str, ...] = ("suy ra", "có thể", "gián tiếp", "inferred", "implies")
+_POLARITY_PAIRS: tuple[tuple[str, str], ...] = (
+    ("được phép", "không được phép"),
+    ("bắt buộc", "không bắt buộc"),
+    ("cho phép", "nghiêm cấm"),
+    ("allowed", "prohibited"),
+)
 
 
 def contains_prompt_injection(text: str) -> bool:
@@ -148,6 +156,24 @@ def detect_evidence_contradictions(verified_claims: Sequence[CitationVerificatio
             conflicts.append(detail)
 
     if not conflicts:
+        # Check semantic polarity contradictions across distinct sources
+        for pos_term, neg_term in _POLARITY_PAIRS:
+            pos_sources = {
+                (c.source_file or c.evidence_id)
+                for c in verified_claims
+                if pos_term in c.statement.lower() and neg_term not in c.statement.lower()
+            }
+            neg_sources = {
+                (c.source_file or c.evidence_id)
+                for c in verified_claims
+                if neg_term in c.statement.lower()
+            }
+            if pos_sources and neg_sources and (pos_sources | neg_sources):
+                conflicts.append(
+                    f"'{pos_term}' ({', '.join(sorted(pos_sources))}) vs '{neg_term}' ({', '.join(sorted(neg_sources))})"
+                )
+
+    if not conflicts:
         return False, None
     return True, "Phát hiện thông tin có thể mâu thuẫn giữa các nguồn: " + "; ".join(conflicts)
 
@@ -239,6 +265,8 @@ def verify_claims_against_evidence(
         local_start, local_end = span
         abs_start = source_chunk.start_position + local_start
         abs_end = source_chunk.start_position + local_end
+        stmt_lower = claim.statement.lower()
+        ev_type = "inferred" if any(m in stmt_lower for m in _INFERRED_MARKERS) else "direct_evidence"
         verified.append(
             CitationVerification(
                 statement=claim.statement,
@@ -253,7 +281,7 @@ def verify_claims_against_evidence(
                 chunk_index=source_chunk.chunk_index,
                 start_position=abs_start,
                 end_position=abs_end,
-                evidence_type="direct_evidence",
+                evidence_type=ev_type,
             )
         )
 
@@ -293,7 +321,7 @@ def _compose_result(
     return EvidenceFirstResult(
         question=question,
         status=status,
-        answer=redact_sensitive_output("\n".join(answer_lines)),
+        answer=mask_pii(redact_sensitive_output("\n".join(answer_lines))),
         verification_ratio=ratio,
         verified_claims=tuple(verified),
         rejected_claims=tuple(rejected),

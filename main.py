@@ -18,6 +18,7 @@ from app.api.schemas import ErrorResponse, HealthResponse
 from app.core.config import settings
 from app.core.exceptions import DocumentIngestionError
 from app.core.metrics import metrics_collector
+from app.core.security import api_rate_limiter
 from app.db.session import check_database_health
 from app.rag.routes import router as rag_router
 
@@ -60,6 +61,18 @@ def create_app() -> FastAPI:
                     message="Request payload exceeds global size limit.",
                 ).model_dump(),
             )
+
+        if request.url.path in {"/api/v1/rag/ask", "/api/v1/ingestion/upload", "/api/v1/auth/login"}:
+            client_ip = request.client.host if request.client else "unknown"
+            if not api_rate_limiter.allow(f"{client_ip}:{request.url.path}"):
+                return JSONResponse(
+                    status_code=429,
+                    headers={"Retry-After": "60"},
+                    content=ErrorResponse(
+                        error_code="RATE_LIMIT_EXCEEDED",
+                        message="Too many requests. Please retry after 60 seconds.",
+                    ).model_dump(),
+                )
 
         incoming_id = request.headers.get("X-Request-ID", "")
         request_id = incoming_id if _SAFE_REQUEST_ID_RE.match(incoming_id) else str(uuid.uuid4())

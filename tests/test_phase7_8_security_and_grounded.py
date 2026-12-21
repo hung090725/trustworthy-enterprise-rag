@@ -2,25 +2,36 @@
 
 from dataclasses import replace
 import json
+import uuid
 
 from fastapi import Depends
 from fastapi.testclient import TestClient
 import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.core.config import settings
-from app.core.exceptions import AuthenticationError
+from app.core.exceptions import AuthenticationError, AuthorizationError
+from app.core.pii import mask_pii
 from app.core.security import (
+    ApiRateLimiter,
     AuthenticatedUser,
     LoginProtectionGuard,
     can_access_document,
     create_access_token,
     create_refresh_token,
     decode_access_token,
+    password_reset_store,
     require_roles,
     revoke_token,
     rotate_refresh_token,
+    session_registry,
     token_revocation_store,
+    validate_external_url,
 )
+from app.db.models import AuditLog, Base, Document, Tenant
+from app.db.repository import DocumentRepository
 from app.evaluation.groundedness import evaluate_groundedness
 from app.rag.evidence_first import (
     ClaimDraft,
@@ -278,3 +289,106 @@ class TestPhase8SecurityEngineering:
             candidates=[hr_doc],
         )
         assert hits == []
+
+    def test_semantic_polarity_contradiction_and_inferred_vs_direct(self) -> None:
+        c1 = EvidenceCandidate("ev-1", "t1", "d1", "old.txt", 0, "Nhân viên được phép mang thiết bị cá nhân.", 0, 42)
+        c2 = EvidenceCandidate("ev-2", "t1", "d2", "new.txt", 0, "Nhân viên không được phép mang thiết bị cá nhân.", 0, 48)
+        llm = _MockLLM(
+            {
+                "claims": [
+                    {"statement": "Nhân viên được phép mang thiết bị cá nhân.", "evidence_id": "ev-1", "quote": "được phép mang thiết bị"},
+                    {"statement": "Suy ra nhân viên không được phép mang thiết bị cá nhân.", "evidence_id": "ev-2", "quote": "không được phép mang thiết bị"},
+                ]
+            }
+        )
+        res = answer_with_evidence_verification(question="Có được mang thiết bị cá nhân không?", evidence=[c1, c2], llm=llm)
+        assert res.has_contradiction is True
+        assert res.verified_claims[0].evidence_type == "direct_evidence"
+        assert res.verified_claims[1].evidence_type == "inferred"
+
+    def test_pii_masking_and_ssrf_guard(self) -> None:
+        raw = "Liên hệ 0912345678, CCCD 001099012345 hoặc email user@personal.example."
+        masked = mask_pii(raw)
+        assert "0912345678" not in masked
+        assert "001099012345" not in masked
+        assert "user@personal.example" not in masked
+        assert "[REDACTED_PHONE]" in masked
+        assert "[REDACTED_NATIONAL_ID]" in masked
+        assert "[REDACTED_EMAIL]" in masked
+
+        for bad_url in (
+            "http://127.0.0.1:8000/admin",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://10.0.0.5/internal",
+            "file:///etc/passwd",
+        ):
+            with pytest.raises(AuthorizationError):
+                validate_external_url(bad_url)
+
+    def test_password_reset_single_use_and_session_registry(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        password_reset_store.clear()
+        session_registry.clear()
+        secured = replace(settings, jwt_secret_key=_TEST_JWT_SECRET)
+        monkeypatch.setattr("app.core.security.settings", secured)
+
+        tok = create_access_token(user_id="u1", tenant_id="t1", role="employee")
+        user = decode_access_token(tok)
+        session_registry.register(user)
+        assert len(session_registry.list_for_user("u1", "t1")) == 1
+
+        reset_tok = password_reset_store.create_token("u1", "t1")
+        uid, tid = password_reset_store.consume_token(reset_tok)
+        assert (uid, tid) == ("u1", "t1")
+        with pytest.raises(AuthenticationError):
+            password_reset_store.consume_token(reset_tok)
+
+        revoked_count = session_registry.revoke_all_for_user("u1", "t1")
+        assert revoked_count == 1
+        with pytest.raises(AuthenticationError, match="revoked"):
+            decode_access_token(tok)
+
+    def test_api_rate_limiter_and_secure_delete_tenant_isolation(self) -> None:
+        now = [10.0]
+        limiter = ApiRateLimiter(max_requests=2, window_seconds=60, clock_fn=lambda: now[0])
+        assert limiter.allow("ip:/api/v1/rag/ask") is True
+        assert limiter.allow("ip:/api/v1/rag/ask") is True
+        assert limiter.allow("ip:/api/v1/rag/ask") is False
+
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(engine)
+        SessionLocal = sessionmaker(bind=engine, future=True)
+
+        with SessionLocal() as session:
+            t1 = Tenant(id=uuid.uuid4(), slug="t1", name="Tenant 1")
+            t2 = Tenant(id=uuid.uuid4(), slug="t2", name="Tenant 2")
+            session.add_all([t1, t2])
+            session.flush()
+
+            doc = Document(
+                tenant_id=t1.id,
+                source_file="secret.txt",
+                file_hash_sha256="c" * 64,
+                classification="confidential",
+                status="indexed",
+                original_char_count=10,
+                cleaned_char_count=10,
+                chunk_size=500,
+                chunk_overlap=50,
+            )
+            session.add(doc)
+            session.commit()
+
+            repo = DocumentRepository(session)
+            other_admin = AuthenticatedUser(user_id=str(uuid.uuid4()), tenant_id=str(t2.id), role="org_admin")
+            assert repo.delete_document_securely(user=other_admin, document_id=doc.id) is False
+
+            owner_admin = AuthenticatedUser(user_id=str(uuid.uuid4()), tenant_id=str(t1.id), role="org_admin")
+            assert repo.delete_document_securely(user=owner_admin, document_id=doc.id) is True
+            session.commit()
+
+            audits = session.execute(select(AuditLog).where(AuditLog.action == "document.delete")).scalars().all()
+            assert len(audits) == 1

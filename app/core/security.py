@@ -7,9 +7,12 @@ from datetime import datetime, timedelta, timezone
 import base64
 import hashlib
 import hmac
+import ipaddress
 import secrets
+import socket
 import threading
 import time
+from urllib.parse import urlparse
 import uuid
 
 from fastapi import Depends, Header
@@ -143,6 +146,181 @@ class LoginProtectionGuard:
 
 
 login_protection_guard = LoginProtectionGuard()
+
+
+class ApiRateLimiter:
+    """Sliding-window API rate limiter per client/route key."""
+
+    def __init__(
+        self,
+        *,
+        max_requests: int = 120,
+        window_seconds: int = 60,
+        clock_fn: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._clock = clock_fn
+        self._hits: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, key: str) -> bool:
+        now = self._clock()
+        with self._lock:
+            bucket = self._hits.setdefault(key, deque())
+            while bucket and (now - bucket[0]) > self.window_seconds:
+                bucket.popleft()
+            if len(bucket) >= self.max_requests:
+                return False
+            bucket.append(now)
+            return True
+
+    def clear(self) -> None:
+        with self._lock:
+            self._hits.clear()
+
+
+api_rate_limiter = ApiRateLimiter()
+
+
+@dataclass(frozen=True)
+class ActiveSession:
+    session_id: str
+    user_id: str
+    tenant_id: str
+    role: str
+    jti: str
+    issued_at: int
+    expires_at: int
+
+
+class SessionRegistry:
+    """Tracks active user sessions and supports listing & revoking all sessions for a user."""
+
+    def __init__(self) -> None:
+        self._sessions: dict[str, ActiveSession] = {}
+        self._lock = threading.Lock()
+
+    def register(self, user: AuthenticatedUser) -> ActiveSession:
+        now = int(time.time())
+        jti = user.jti or str(uuid.uuid4())
+        exp = user.exp or (now + 3600)
+        sess = ActiveSession(
+            session_id=jti,
+            user_id=user.user_id,
+            tenant_id=user.tenant_id,
+            role=user.role,
+            jti=jti,
+            issued_at=now,
+            expires_at=exp,
+        )
+        with self._lock:
+            self._sessions[jti] = sess
+        return sess
+
+    def list_for_user(self, user_id: str, tenant_id: str) -> list[ActiveSession]:
+        now = int(time.time())
+        with self._lock:
+            return [
+                s
+                for s in self._sessions.values()
+                if s.user_id == user_id
+                and s.tenant_id == tenant_id
+                and s.expires_at > now
+                and not token_revocation_store.is_revoked(s.jti)
+            ]
+
+    def revoke_all_for_user(self, user_id: str, tenant_id: str) -> int:
+        count = 0
+        with self._lock:
+            for jti, s in list(self._sessions.items()):
+                if s.user_id == user_id and s.tenant_id == tenant_id:
+                    token_revocation_store.revoke(jti, s.expires_at)
+                    del self._sessions[jti]
+                    count += 1
+        return count
+
+    def clear(self) -> None:
+        with self._lock:
+            self._sessions.clear()
+
+
+session_registry = SessionRegistry()
+
+
+class PasswordResetStore:
+    """Single-use, time-bounded SHA-256 hashed password-reset token store."""
+
+    def __init__(self, *, ttl_seconds: int = 900) -> None:
+        self.ttl_seconds = ttl_seconds
+        self._tokens: dict[str, tuple[str, str, int, bool]] = {}
+        self._lock = threading.Lock()
+
+    def create_token(self, user_id: str, tenant_id: str) -> str:
+        raw_token = secrets.token_urlsafe(32)
+        digest = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        exp = int(time.time()) + self.ttl_seconds
+        with self._lock:
+            self._tokens[digest] = (user_id, tenant_id, exp, False)
+        return raw_token
+
+    def consume_token(self, raw_token: str) -> tuple[str, str]:
+        if not raw_token or not raw_token.strip():
+            raise AuthenticationError("Invalid or expired password reset token.")
+        digest = hashlib.sha256(raw_token.strip().encode("utf-8")).hexdigest()
+        now = int(time.time())
+        with self._lock:
+            entry = self._tokens.get(digest)
+            if entry is None:
+                raise AuthenticationError("Invalid or expired password reset token.")
+            user_id, tenant_id, exp, used = entry
+            if used or exp <= now:
+                raise AuthenticationError("Invalid or expired password reset token.")
+            self._tokens[digest] = (user_id, tenant_id, exp, True)
+            return user_id, tenant_id
+
+    def clear(self) -> None:
+        with self._lock:
+            self._tokens.clear()
+
+
+password_reset_store = PasswordResetStore()
+
+
+def validate_external_url(url: str, *, allow_http: bool = False) -> str:
+    """Block SSRF by rejecting non-HTTP(S) schemes, loopback, private, link-local, and metadata IPs."""
+    parsed = urlparse(url.strip())
+    allowed_schemes = {"https", "http"} if allow_http else {"https"}
+    if parsed.scheme.lower() not in allowed_schemes or not parsed.hostname:
+        raise AuthorizationError("External URL scheme or host is not permitted.")
+
+    hostname = parsed.hostname.strip().lower()
+    if hostname in {"localhost", "127.0.0.1", "::1", "metadata.google.internal"}:
+        raise AuthorizationError("Access to internal or metadata hosts is blocked (SSRF guard).")
+
+    def _check_ip(ip_str: str) -> None:
+        ip_obj = ipaddress.ip_address(ip_str)
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        ):
+            raise AuthorizationError("Target IP address is in a restricted range (SSRF guard).")
+
+    try:
+        _check_ip(hostname)
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(hostname, None)
+            for info in infos:
+                _check_ip(str(info[4][0]))
+        except socket.gaierror as exc:
+            raise AuthorizationError("Could not safely resolve external hostname.") from exc
+
+    return parsed.geturl()
 
 
 def hash_password(password: str) -> str:

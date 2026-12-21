@@ -485,7 +485,7 @@ session_registry = SessionRegistry()
 
 
 class PasswordResetStore:
-    """Single-use, time-bounded SHA-256 hashed password-reset token store."""
+    """Single-use, time-bounded SHA-256 hashed password-reset token store (memory + PostgreSQL)."""
 
     def __init__(self, *, ttl_seconds: int = 900) -> None:
         self.ttl_seconds = ttl_seconds
@@ -498,6 +498,7 @@ class PasswordResetStore:
         exp = int(time.time()) + self.ttl_seconds
         with self._lock:
             self._tokens[digest] = (user_id, tenant_id, exp, False)
+        self._db_insert(digest, user_id, tenant_id, exp)
         return raw_token
 
     def consume_token(self, raw_token: str) -> tuple[str, str]:
@@ -505,6 +506,9 @@ class PasswordResetStore:
             raise AuthenticationError("Invalid or expired password reset token.")
         digest = hashlib.sha256(raw_token.strip().encode("utf-8")).hexdigest()
         now = int(time.time())
+        db_res = self._db_consume(digest, now)
+        if db_res is not None:
+            return db_res
         with self._lock:
             entry = self._tokens.get(digest)
             if entry is None:
@@ -518,6 +522,57 @@ class PasswordResetStore:
     def clear(self) -> None:
         with self._lock:
             self._tokens.clear()
+
+    @staticmethod
+    def _db_insert(digest: str, user_id: str, tenant_id: str, exp: int) -> None:
+        if not settings.database_url:
+            return
+        try:
+            from sqlalchemy import text
+            from app.db.session import get_session_factory
+
+            SessionLocal = get_session_factory()
+            with SessionLocal() as session:
+                session.execute(
+                    text(
+                        "INSERT INTO password_reset_tokens (token_digest, user_id, tenant_id, expires_at, used) "
+                        "VALUES (:d, :u, :t, :e, FALSE)"
+                    ),
+                    {"d": digest, "u": user_id, "t": tenant_id, "e": exp},
+                )
+                session.commit()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _db_consume(digest: str, now: int) -> tuple[str, str] | None:
+        if not settings.database_url:
+            return None
+        try:
+            from sqlalchemy import text
+            from app.db.session import get_session_factory
+
+            SessionLocal = get_session_factory()
+            with SessionLocal() as session:
+                row = session.execute(
+                    text("SELECT user_id, tenant_id, expires_at, used FROM password_reset_tokens WHERE token_digest = :d"),
+                    {"d": digest},
+                ).first()
+                if row is None:
+                    return None
+                user_id, tenant_id, exp, used = row[0], row[1], int(row[2]), bool(row[3])
+                if used or exp <= now:
+                    raise AuthenticationError("Invalid or expired password reset token.")
+                session.execute(
+                    text("UPDATE password_reset_tokens SET used = TRUE WHERE token_digest = :d"),
+                    {"d": digest},
+                )
+                session.commit()
+                return str(user_id), str(tenant_id)
+        except AuthenticationError:
+            raise
+        except Exception:
+            return None
 
 
 password_reset_store = PasswordResetStore()

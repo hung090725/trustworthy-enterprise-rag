@@ -254,10 +254,10 @@ def chunk_structured_document(
 ) -> list[StructuredChunk]:
     """Chunk a document while preserving active Markdown/DOCX/XLSX headings, PDF pages, and content hashes.
 
-    Strategies: 'fixed', 'recursive', 'structure_aware'.
+    Strategies: 'fixed', 'recursive', 'structure_aware', 'semantic'.
     """
     validate_chunk_config(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
-    if strategy not in {"fixed", "recursive", "structure_aware"}:
+    if strategy not in {"fixed", "recursive", "structure_aware", "semantic"}:
         raise InvalidChunkConfigError(f"Unsupported chunking strategy: {strategy!r}")
     if not text or not text.strip():
         return []
@@ -292,12 +292,16 @@ def chunk_structured_document(
                 heading_markers.append((cursor, hm.group(2).strip()))
         cursor += len(line)
 
-    base_chunks = _chunk_with_strategy(
-        text=text,
-        source_file=source_file,
-        chunk_size=chunk_size,
-        chunk_overlap=chunk_overlap,
-        strategy=strategy,
+    base_chunks = (
+        _semantic_chunk(text=text, source_file=source_file, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+        if strategy == "semantic"
+        else _chunk_with_strategy(
+            text=text,
+            source_file=source_file,
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+            strategy=strategy,
+        )
     )
 
     def _resolve_marker(markers: list[tuple[int, object]], start_pos: int, end_pos: int) -> object | None:
@@ -329,3 +333,69 @@ def chunk_structured_document(
             )
         )
     return enriched
+
+
+def _sentence_trigram_vec(text: str) -> list[float]:
+    import math as _math
+
+    vec = [0.0] * 64
+    norm = f" {text.lower().strip()} "
+    for i in range(max(0, len(norm) - 2)):
+        tri = norm[i : i + 3]
+        vec[sum(ord(c) for c in tri) % 64] += 1.0
+    mag = _math.sqrt(sum(x * x for x in vec))
+    return [x / mag for x in vec] if mag > 0 else vec
+
+
+def _semantic_chunk(
+    *,
+    text: str,
+    source_file: str,
+    chunk_size: int,
+    chunk_overlap: int,
+    similarity_threshold: float = 0.25,
+) -> list[TextChunk]:
+    """Group consecutive sentences by cosine similarity while obeying chunk_size and exact slice invariant."""
+    import re as _re
+
+    spans: list[tuple[int, int]] = []
+    start = 0
+    for m in _re.finditer(r"[.!?\n]+(?:\s+|$)", text):
+        end = m.end()
+        if end > start:
+            spans.append((start, end))
+            start = end
+    if start < len(text):
+        spans.append((start, len(text)))
+
+    if len(spans) <= 1:
+        return chunk_text(text=text, source_file=source_file, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+
+    vecs = [_sentence_trigram_vec(text[s:e]) for s, e in spans]
+    chunks: list[TextChunk] = []
+    grp_start, grp_end = spans[0]
+    for i in range(1, len(spans)):
+        s, e = spans[i]
+        sim = sum(a * b for a, b in zip(vecs[i - 1], vecs[i]))
+        if (e - grp_start) > chunk_size or (sim < similarity_threshold and (grp_end - grp_start) >= max(40, chunk_size // 3)):
+            if (grp_end - grp_start) > chunk_size:
+                sub = chunk_text(text[grp_start:grp_end], source_file, chunk_size, chunk_overlap)
+                for sc in sub:
+                    chunks.append(
+                        TextChunk(source_file, len(chunks), sc.content, grp_start + sc.start_position, grp_start + sc.end_position)
+                    )
+            else:
+                chunks.append(TextChunk(source_file, len(chunks), text[grp_start:grp_end], grp_start, grp_end))
+            grp_start, grp_end = s, e
+        else:
+            grp_end = e
+
+    if (grp_end - grp_start) > chunk_size:
+        sub = chunk_text(text[grp_start:grp_end], source_file, chunk_size, chunk_overlap)
+        for sc in sub:
+            chunks.append(
+                TextChunk(source_file, len(chunks), sc.content, grp_start + sc.start_position, grp_start + sc.end_position)
+            )
+    else:
+        chunks.append(TextChunk(source_file, len(chunks), text[grp_start:grp_end], grp_start, grp_end))
+    return chunks

@@ -116,8 +116,9 @@
                 </div>
                 <div class="field">
                   <label for="chunkStrategy">Chiến lược cắt</label>
-                  <select id="chunkStrategy" data-help="structure_aware giữ nguyên tiêu đề & bảng; recursive tách theo đoạn/dòng; fixed cắt theo độ dài cố định.">
+                  <select id="chunkStrategy" data-help="structure_aware giữ tiêu đề & bảng; semantic gom câu theo tương đồng; recursive/fixed cắt linh hoạt.">
                     <option value="structure_aware">structure_aware (giữ heading/bảng)</option>
+                    <option value="semantic">semantic (theo ngữ nghĩa câu)</option>
                     <option value="recursive">recursive</option>
                     <option value="fixed">fixed</option>
                   </select>

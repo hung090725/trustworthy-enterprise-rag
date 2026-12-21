@@ -201,3 +201,56 @@ def test_rasterized_pil_scanned_pdf_triggers_ocr_path() -> None:
         ocr_fn=lambda _b, _f: "SCAN TEST 2026",
     )
     assert extracted == "SCAN TEST 2026"
+
+
+def test_semantic_chunking_and_db_password_reset_and_tooltip_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.ingestion.chunker import chunk_structured_document
+
+    doc_text = (
+        "Chính sách nghỉ phép năm cho nhân viên chính thức là 12 ngày mỗi năm. "
+        "Nhân viên thử việc chưa được hưởng phép năm có lương. "
+        "Quy định bảo mật yêu cầu bật MFA và đổi mật khẩu định kỳ 90 ngày."
+    )
+    chunks = chunk_structured_document(
+        text=doc_text,
+        source_file="semantic.txt",
+        chunk_size=130,
+        chunk_overlap=20,
+        strategy="semantic",
+    )
+    assert len(chunks) >= 2
+    assert all(doc_text[c.start_position:c.end_position] == c.content for c in chunks)
+
+    # DB-backed PasswordResetStore survives memory clear()
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
+    SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+    with SessionLocal() as s:
+        s.execute(
+            text(
+                "CREATE TABLE password_reset_tokens ("
+                "token_digest VARCHAR(64) PRIMARY KEY, user_id VARCHAR(64), "
+                "tenant_id VARCHAR(64), expires_at INTEGER, used BOOLEAN)"
+            )
+        )
+        s.commit()
+
+    monkeypatch.setattr(sec_mod, "settings", replace(settings, database_url="sqlite+pysqlite:///:memory:"))
+    monkeypatch.setattr(db_session, "get_session_factory", lambda: SessionLocal)
+
+    prs = sec_mod.PasswordResetStore()
+    raw = prs.create_token("u-reset", "t-reset")
+    prs.clear()
+    uid, tid = prs.consume_token(raw)
+    assert (uid, tid) == ("u-reset", "t-reset")
+    with pytest.raises(AuthenticationError):
+        prs.consume_token(raw)
+    engine.dispose()
+
+    # Tooltip dwell delay check
+    js = TestClient(create_app()).get("/static/app.js").text
+    assert "HOVER_DELAY_MS = 550" in js

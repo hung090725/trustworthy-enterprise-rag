@@ -618,7 +618,9 @@ document.addEventListener("DOMContentLoaded", () => {
   const tip = document.getElementById("smartTooltip");
   const helpTextEl = document.getElementById("hoverHelpText");
   const defaultHelp =
-    "Di chuột vào bất kỳ nút, ô nhập liệu hay chỉ số nào để xem hướng dẫn chi tiết ngay lập tức.";
+    "Di chuột vào bất kỳ nút, ô nhập liệu hay chỉ số nào (giữ ~0.5 giây) để xem hướng dẫn chi tiết.";
+  let hoverTimer = null;
+  const HOVER_DELAY_MS = 550;
 
   function positionTooltip(clientX, clientY) {
     if (!tip) return;
@@ -643,6 +645,10 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function hideHelp() {
+    if (hoverTimer) {
+      clearTimeout(hoverTimer);
+      hoverTimer = null;
+    }
     if (helpTextEl) helpTextEl.textContent = defaultHelp;
     if (tip) {
       tip.classList.remove("visible");
@@ -652,7 +658,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.body.addEventListener("mouseover", (e) => {
     const el = e.target instanceof Element ? e.target.closest("[data-help]") : null;
-    if (el) showHelp(el.getAttribute("data-help") || defaultHelp, e.clientX, e.clientY);
+    if (!el) return;
+    if (hoverTimer) clearTimeout(hoverTimer);
+    const msg = el.getAttribute("data-help") || defaultHelp;
+    let lastX = e.clientX;
+    let lastY = e.clientY;
+    hoverTimer = setTimeout(() => showHelp(msg, lastX, lastY), HOVER_DELAY_MS);
   });
   document.body.addEventListener("mousemove", (e) => {
     if (tip && tip.classList.contains("visible")) positionTooltip(e.clientX, e.clientY);
@@ -661,11 +672,14 @@ document.addEventListener("DOMContentLoaded", () => {
     const el = e.target instanceof Element ? e.target.closest("[data-help]") : null;
     if (el) hideHelp();
   });
+  document.body.addEventListener("mousedown", hideHelp);
   document.body.addEventListener("focusin", (e) => {
     const el = e.target instanceof Element ? e.target.closest("[data-help]") : null;
     if (el) {
       const r = el.getBoundingClientRect();
-      showHelp(el.getAttribute("data-help") || defaultHelp, r.left, r.bottom + 4);
+      if (hoverTimer) clearTimeout(hoverTimer);
+      const msg = el.getAttribute("data-help") || defaultHelp;
+      hoverTimer = setTimeout(() => showHelp(msg, r.left, r.bottom + 4), HOVER_DELAY_MS);
     }
   });
   document.body.addEventListener("focusout", hideHelp);

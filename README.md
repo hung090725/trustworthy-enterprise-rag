@@ -86,7 +86,7 @@ IngestResponse (JSON) / ErrorResponse (400 · 403 · 404 · 415 · 422)
 │       └── So_Do_Luong_Chuc_Nang_Tuan2.md
 ├── reports/
 │   ├── week_01/                   # Báo cáo Word/PDF & 5 ảnh minh chứng Tuần 1
-│   └── week_02/                   # Hồ sơ Word (.docx) & 2 ảnh minh chứng Tuần 2
+│   └── week_02/                   # Hồ sơ Word (.docx) & 4 ảnh minh chứng Tuần 2
 ├── tests/
 │   ├── test_api.py                # Kiểm thử API FastAPI & trường hợp lỗi HTTP
 │   ├── test_chunker.py            # Kiểm thử logic chunking, overlap, vị trí & validation

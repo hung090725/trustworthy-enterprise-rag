@@ -428,3 +428,22 @@ def test_fpt_token_factory_client_preset_and_rerank():
         {"index": 1, "relevance_score": 0.92},
         {"index": 0, "relevance_score": 0.41},
     ]
+
+
+def test_phase3_40_case_benchmark_and_roi_calculator():
+    from scripts.run_phase3_benchmark_and_deck import run_phase3_suite
+
+    res = run_phase3_suite()
+    rep = res["report"]
+    rt = res["red_team"]
+    assert rep.total_cases == 40
+    assert rep.retrieval.recall_at_k >= 0.85
+    assert rep.answer.faithfulness >= 0.95
+    assert rep.answer.correct_abstention_rate >= 0.85
+    assert rep.security.prompt_injection_success_rate == 0.0
+    assert rep.security.unauthorized_retrieval_rate == 0.0
+    assert rep.security.cross_tenant_leakage_rate == 0.0
+    assert rep.performance.error_rate == 0.0
+    assert rt["blocked_count"] == rt["total_attacks"]
+    assert len(res["roi_rows"]) == 4
+    assert all(row["savings_pct"] > 80.0 for row in res["roi_rows"])

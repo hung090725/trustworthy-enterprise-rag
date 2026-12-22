@@ -771,3 +771,109 @@ def get_scale_architecture_status(
         "pgbouncer_enabled": settings.db_use_pgbouncer,
         "read_replica_configured": bool(settings.database_read_url),
     }
+
+
+@router.get("/llmops/knowledge-gaps", summary="List clustered knowledge gaps and Human Review Queue")
+def list_knowledge_gaps(
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    from app.evaluation.knowledge_gaps import knowledge_gap_queue
+
+    _require_admin_if_auth_enabled(user, {"admin", "org_admin", "super_admin", "department_manager"})
+    return knowledge_gap_queue.list_and_cluster(user.tenant_id)
+
+
+class PromoteGapRequest(BaseModel):
+    expected_answer: str = Field(..., min_length=1, max_length=2000)
+    expected_document: str = Field(..., min_length=1, max_length=255)
+    expected_role: str = Field(default="employee")
+
+
+@router.post("/llmops/knowledge-gaps/{gap_id}/promote", summary="Promote reviewed knowledge gap into Golden Eval dataset format")
+def promote_knowledge_gap(
+    gap_id: str,
+    payload: PromoteGapRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    from dataclasses import asdict
+    from app.evaluation.knowledge_gaps import knowledge_gap_queue
+
+    _require_admin_if_auth_enabled(user, {"admin", "org_admin", "super_admin", "department_manager"})
+    try:
+        rec = knowledge_gap_queue.promote_to_golden_case(
+            tenant_id=user.tenant_id,
+            gap_id=gap_id,
+            expected_answer=payload.expected_answer,
+            expected_document=payload.expected_document,
+            expected_role=payload.expected_role,
+        )
+        return asdict(rec)
+    except KeyError as exc:
+        raise DocumentReadError(str(exc)) from exc
+
+
+class FinOpsBudgetRequest(BaseModel):
+    monthly_cap_usd: float = Field(..., gt=0.0, le=1000000.0)
+    department: str | None = None
+
+
+@router.get("/llmops/finops/budget", summary="Evaluate Soft (80%) / Hard (100%) FinOps budget status")
+def get_finops_budget_status(
+    department: str | None = None,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    from dataclasses import asdict
+    from app.ai.cost_accounting import finops_budget_guard
+
+    _require_admin_if_auth_enabled(user, {"admin", "org_admin", "super_admin", "auditor"})
+    return asdict(finops_budget_guard.evaluate(user.tenant_id, department=department))
+
+
+@router.post("/llmops/finops/budget", summary="Configure monthly Soft/Hard USD budget cap for tenant/department")
+def set_finops_budget_cap(
+    payload: FinOpsBudgetRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    from dataclasses import asdict
+    from app.ai.cost_accounting import finops_budget_guard
+
+    _require_admin_if_auth_enabled(user, {"admin", "org_admin", "super_admin"})
+    finops_budget_guard.set_budget_cap(user.tenant_id, payload.monthly_cap_usd, department=payload.department)
+    return asdict(finops_budget_guard.evaluate(user.tenant_id, department=payload.department))
+
+
+class ShadowExperimentRequest(BaseModel):
+    experiment_id: str = Field(..., min_length=2, max_length=64)
+    candidate_name: str = Field(..., min_length=2, max_length=120)
+    traffic_percent: float = Field(default=10.0, ge=0.0, le=100.0)
+
+
+@router.post("/llmops/shadow-ab", summary="Configure a Shadow Deployment / A-B RAG experiment")
+def configure_shadow_experiment(
+    payload: ShadowExperimentRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    from app.evaluation.shadow_ab import shadow_ab_manager
+
+    _require_admin_if_auth_enabled(user, {"admin", "org_admin", "super_admin"})
+    shadow_ab_manager.configure(
+        experiment_id=payload.experiment_id,
+        tenant_id=user.tenant_id,
+        candidate_name=payload.candidate_name,
+        traffic_percent=payload.traffic_percent,
+    )
+    return shadow_ab_manager.report(payload.experiment_id)
+
+
+@router.get("/llmops/shadow-ab/{experiment_id}", summary="Get Shadow Deployment A/B quality comparison report")
+def get_shadow_experiment_report(
+    experiment_id: str,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    from app.evaluation.shadow_ab import shadow_ab_manager
+
+    _require_admin_if_auth_enabled(user, {"admin", "org_admin", "super_admin", "auditor"})
+    try:
+        return shadow_ab_manager.report(experiment_id)
+    except KeyError as exc:
+        raise DocumentReadError(str(exc)) from exc

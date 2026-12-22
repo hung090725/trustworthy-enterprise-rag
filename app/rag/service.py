@@ -9,7 +9,8 @@ import uuid
 from fastapi import Header
 from sqlalchemy import select
 
-from app.ai.cost_accounting import estimate_llm_operation_cost
+from app.ai.cost_accounting import estimate_llm_operation_cost, finops_budget_guard
+from app.evaluation.knowledge_gaps import knowledge_gap_queue
 from app.ai.embedding_service import estimate_token_count
 from app.ai.factory import create_embedding_provider, create_llm_provider
 from app.ai.ollama_client import AIProviderError, EmbeddingProvider, LLMProvider
@@ -378,6 +379,17 @@ def ask_question(
             cost_est.estimated_total_cost_usd,
         )
     tenant_quota_manager.record_spend(scope_tenant, cost_est.estimated_total_cost_usd)
+    finops_budget_guard.record_spend(
+        scope_tenant,
+        cost_est.estimated_total_cost_usd,
+        department=user.department,
+    )
+    if result.status == "insufficient_evidence":
+        knowledge_gap_queue.record_gap(
+            tenant_id=scope_tenant,
+            question=question,
+            source_signal="insufficient_evidence",
+        )
     if use_cache and cache_key and result.status in {"verified", "partially_verified"}:
         rag_answer_cache.set(cache_key, result=result, hits=hits, data_source=data_source)
     return result, hits, data_source

@@ -2,6 +2,9 @@
 
 from dataclasses import dataclass
 import os
+import threading
+
+from app.core.exceptions import AuthorizationError
 
 
 @dataclass(frozen=True)
@@ -152,3 +155,75 @@ def estimate_llm_operation_cost(
         estimated_total_cost_usd=round(total_cost, 8),
         actual_billed_usd=round(actual_billed, 8),
     )
+
+
+@dataclass(frozen=True)
+class BudgetEvaluation:
+    scope_key: str
+    spent_usd: float
+    monthly_cap_usd: float
+    utilization_ratio: float
+    soft_cap_triggered: bool
+    hard_cap_exceeded: bool
+    auto_downgrade: bool
+    warning_message: str | None
+
+
+class AdaptiveFinOpsGuard:
+    """Per-tenant & per-department Soft (80%) / Hard (100%) budget cap with auto-downgrade."""
+
+    def __init__(self, *, soft_cap_ratio: float = 0.80, default_cap_usd: float = 50.0) -> None:
+        self.soft_cap_ratio = soft_cap_ratio
+        self.default_cap_usd = default_cap_usd
+        self._lock = threading.Lock()
+        self._caps: dict[str, float] = {}
+        self._spend: dict[str, float] = {}
+
+    @staticmethod
+    def _scope(tenant_id: str, department: str | None = None) -> str:
+        return f"{tenant_id}:{department.strip().lower()}" if department and department.strip() else tenant_id
+
+    def set_budget_cap(self, tenant_id: str, monthly_cap_usd: float, *, department: str | None = None) -> None:
+        if monthly_cap_usd <= 0:
+            raise ValueError("monthly_cap_usd must be > 0")
+        with self._lock:
+            self._caps[self._scope(tenant_id, department)] = float(monthly_cap_usd)
+
+    def record_spend(self, tenant_id: str, cost_usd: float, *, department: str | None = None) -> float:
+        if cost_usd <= 0:
+            return self.evaluate(tenant_id, department=department).spent_usd
+        key = self._scope(tenant_id, department)
+        with self._lock:
+            self._spend[key] = round(self._spend.get(key, 0.0) + float(cost_usd), 8)
+            return self._spend[key]
+
+    def evaluate(self, tenant_id: str, *, department: str | None = None, enforce_hard_cap: bool = False) -> BudgetEvaluation:
+        key = self._scope(tenant_id, department)
+        with self._lock:
+            cap = self._caps.get(key, self._caps.get(tenant_id, self.default_cap_usd))
+            spent = self._spend.get(key, 0.0)
+        ratio = round(spent / cap, 4) if cap > 0 else 0.0
+        soft = ratio >= self.soft_cap_ratio
+        hard = ratio >= 1.0
+        if hard and enforce_hard_cap:
+            raise AuthorizationError(
+                f"FinOps Hard Budget Cap reached for '{key}' (${spent:.4f} / ${cap:.2f})."
+            )
+        warning = (
+            f"Cảnh báo FinOps: Đã dùng {ratio * 100:.1f}% ngân sách tháng (${spent:.4f}/${cap:.2f}), tự động hạ bậc model tiết kiệm."
+            if soft
+            else None
+        )
+        return BudgetEvaluation(
+            scope_key=key,
+            spent_usd=spent,
+            monthly_cap_usd=cap,
+            utilization_ratio=ratio,
+            soft_cap_triggered=soft,
+            hard_cap_exceeded=hard,
+            auto_downgrade=soft,
+            warning_message=warning,
+        )
+
+
+finops_budget_guard = AdaptiveFinOpsGuard()

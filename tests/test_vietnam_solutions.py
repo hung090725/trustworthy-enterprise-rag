@@ -348,3 +348,74 @@ def test_four_tier_llm_router_feature_flags_mcp_ssrf_and_three_tier_economics():
     econ = r_econ.json()
     assert econ["sustainable"] is True
     assert econ["consolidated_gross_margin_pct"] >= 50.0
+
+
+# ------------------------------------------------------------------------------
+# TRỤC A — FPT SOFTWARE ENTERPRISE SUITE (A1 SPEC/QA, A2 ODC, A3 IDE MCP, A4 iKHIẾN)
+# ------------------------------------------------------------------------------
+
+
+def test_fpt_suite_axis_a_spec_testcases_impact_odc_isolation_mcp_and_ops():
+    client = TestClient(app)
+
+    # A1: Latest Spec via temporal.py must exclude superseded v1.0 and return v2.0 (12 chars + MFA)
+    r_spec = client.post(
+        "/api/v1/solutions/fpt/spec/ask",
+        json={"question": "SCR-001 ログイン画面 yêu cầu mật khẩu bao nhiêu ký tự và MFA?"},
+    )
+    assert r_spec.status_code == 200
+    spec_data = r_spec.json()
+    assert "v2.0" in spec_data["answer"]
+    assert any(e["version"] == "v1.0" for e in spec_data["excluded_superseded_specs"])
+
+    # A1: Generate Test Cases + Export Excel (.xlsx) + Export Jira CSV + Impact Analysis
+    payload_tc = {
+        "project_key": "FPT",
+        "spec_name": "画面仕様書_Login_v2.0.xlsx",
+        "screen_or_module": "SCR-001_Login",
+        "spec_text": "SCR-001: パスワードは12文字以上. Khóa tài khoản sau 5 lần sai. Bắt buộc MFA TOTP. Session Timeout 30 phút.",
+    }
+    r_tc = client.post("/api/v1/solutions/fpt/spec/test-cases", json=payload_tc)
+    assert r_tc.status_code == 200 and r_tc.json()["total_test_cases"] >= 4
+
+    r_xlsx = client.post("/api/v1/solutions/fpt/spec/test-cases/export-xlsx", json=payload_tc)
+    assert r_xlsx.status_code == 200
+    wb = load_workbook(io.BytesIO(r_xlsx.content))
+    assert "Test_Cases" in wb.sheetnames and wb["Test_Cases"].max_row >= 5
+
+    r_csv = client.post("/api/v1/solutions/fpt/spec/test-cases/export-jira-csv", json=payload_tc)
+    assert r_csv.status_code == 200 and "TC-001" in r_csv.content.decode("utf-8-sig")
+
+    r_imp = client.post(
+        "/api/v1/solutions/fpt/spec/impact-analysis",
+        json={
+            "old_label": "v1.0",
+            "new_label": "v2.0",
+            "old_spec_text": "SCR-001: Mật khẩu tối thiểu 8 ký tự.",
+            "new_spec_text": "SCR-001: Mật khẩu tối thiểu 12 ký tự và bắt buộc MFA.",
+        },
+    )
+    assert r_imp.status_code == 200 and "SCR-001" in r_imp.json()["affected_components"]
+
+    # A2: Legacy ODC Companion enforces strict cross-ODC isolation
+    r_odc_ok = client.post(
+        "/api/v1/solutions/fpt/odc/ask",
+        json={"assigned_odc_id": "ODC-JP-BANK-01", "question": "COBOL Batch EOD Java 21 BigDecimal"},
+    )
+    assert r_odc_ok.status_code == 200 and r_odc_ok.json()["rls_blocked"] is False
+
+    r_odc_cross = client.post(
+        "/api/v1/solutions/fpt/odc/ask",
+        json={"assigned_odc_id": "ODC-JP-BANK-01", "requested_odc_id": "ODC-EU-AUTO-02", "question": "Telemetry GDPR"},
+    )
+    assert r_odc_cross.status_code == 200 and r_odc_cross.json()["rls_blocked"] is True
+
+    # A3: IDE MCP Gateway Configurator
+    r_mcp = client.get("/api/v1/solutions/fpt/mcp/ide-config")
+    assert r_mcp.status_code == 200
+    assert "FPT CodeVista" in r_mcp.json()["supported_ides"]
+    assert r_mcp.json()["security_guarantees"]["no_token_passthrough"] is True
+
+    # A4: Internal Operations iKhiến (ISO 27001 / 42001 / CMMI L5)
+    r_ops = client.post("/api/v1/solutions/fpt/ops/ask", json={"question": "ISO 27001 ISO 42001 CMMI Level 5"})
+    assert r_ops.status_code == 200 and "ISO/IEC 42001" in r_ops.json()["answer"]

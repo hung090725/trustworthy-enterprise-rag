@@ -24,6 +24,17 @@ from app.solutions.enterprise_ops import (
     evaluate_agent_action_safety,
     scheduled_jobs_registry,
 )
+from app.solutions.fpt_suite import (
+    ODC_SPACES,
+    analyze_spec_change_impact,
+    ask_odc_companion,
+    export_test_cases_jira_csv,
+    export_test_cases_xlsx,
+    generate_test_cases_from_spec,
+    get_ide_mcp_gateway_config,
+    query_internal_ops_standards,
+    query_latest_spec_temporal,
+)
 from app.solutions.household_tax import (
     TAX_CATEGORIES,
     export_household_ledger_xlsx,
@@ -472,3 +483,132 @@ def get_three_tier_unit_economics(
         pro_users=pro_users,
         sme_clients=sme_clients,
     )
+
+
+# ==============================================================================
+# TRỤC A — FPT SOFTWARE ENTERPRISE SUITE (A1 SPEC/QA, A2 LEGACY ODC, A3 IDE MCP, A4 iKHIẾN OPS)
+# ==============================================================================
+
+
+class SpecTestCaseRequest(BaseModel):
+    spec_name: str = Field(default="画面仕様書_Login_v2.0.xlsx", max_length=200)
+    screen_or_module: str = Field(default="SCR-001_Login", max_length=120)
+    spec_text: str = Field(..., min_length=10, max_length=20000)
+    project_key: str = Field(default="FPT", min_length=2, max_length=20)
+
+
+class SpecImpactRequest(BaseModel):
+    old_label: str = Field(default="Spec v1.0", max_length=80)
+    new_label: str = Field(default="Spec v2.0", max_length=80)
+    old_spec_text: str = Field(..., min_length=5, max_length=20000)
+    new_spec_text: str = Field(..., min_length=5, max_length=20000)
+
+
+class OdcAskRequest(BaseModel):
+    assigned_odc_id: str = Field(default="ODC-JP-BANK-01")
+    requested_odc_id: str | None = Field(default=None)
+    question: str = Field(..., min_length=2, max_length=1000)
+
+
+@router.post("/fpt/spec/ask", summary="A1: Query multi-version JA/EN/VI Specs strictly returning the latest active version")
+def fpt_ask_latest_spec(
+    payload: TemporalQuestionRequest,
+    _user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    return query_latest_spec_temporal(payload.question, as_of=_parse_as_of(payload.as_of_date))
+
+
+@router.post("/fpt/spec/test-cases", summary="A1: Generate structured QA Test Cases from JA/EN/VI Spec")
+def fpt_generate_test_cases(
+    payload: SpecTestCaseRequest,
+    _user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    cases = generate_test_cases_from_spec(
+        spec_name=payload.spec_name,
+        screen_or_module=payload.screen_or_module,
+        spec_text=payload.spec_text,
+    )
+    return {"spec_name": payload.spec_name, "total_test_cases": len(cases), "test_cases": cases}
+
+
+@router.post("/fpt/spec/test-cases/export-xlsx", summary="A1: Export generated QA Test Cases to formatted Excel (.xlsx)")
+def fpt_export_test_cases_xlsx(
+    payload: SpecTestCaseRequest,
+    _user: AuthenticatedUser = Depends(resolve_request_user),
+) -> Response:
+    data = export_test_cases_xlsx(
+        spec_name=payload.spec_name,
+        screen_or_module=payload.screen_or_module,
+        spec_text=payload.spec_text,
+    )
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="spec_test_cases.xlsx"'},
+    )
+
+
+@router.post("/fpt/spec/test-cases/export-jira-csv", summary="A1: Export generated QA Test Cases to Jira/Xray CSV")
+def fpt_export_test_cases_jira_csv(
+    payload: SpecTestCaseRequest,
+    _user: AuthenticatedUser = Depends(resolve_request_user),
+) -> Response:
+    data = export_test_cases_jira_csv(
+        project_key=payload.project_key,
+        spec_name=payload.spec_name,
+        screen_or_module=payload.screen_or_module,
+        spec_text=payload.spec_text,
+    )
+    return Response(
+        content=data,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="spec_jira_test_cases.csv"'},
+    )
+
+
+@router.post("/fpt/spec/impact-analysis", summary="A1: Analyze Spec version change impact on screens, APIs & QA")
+def fpt_spec_impact_analysis(
+    payload: SpecImpactRequest,
+    _user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    return analyze_spec_change_impact(
+        old_label=payload.old_label,
+        new_label=payload.new_label,
+        old_spec_text=payload.old_spec_text,
+        new_spec_text=payload.new_spec_text,
+    )
+
+
+@router.get("/fpt/odc/spaces", summary="A2: List isolated Legacy Modernization ODC workspaces")
+def fpt_list_odc_spaces(_user: AuthenticatedUser = Depends(resolve_request_user)) -> dict[str, object]:
+    return {"spaces": list(ODC_SPACES.values())}
+
+
+@router.post("/fpt/odc/ask", summary="A2: Ask Legacy Modernization ODC Companion under strict project isolation")
+def fpt_ask_odc(
+    payload: OdcAskRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    return ask_odc_companion(
+        tenant_id=user.tenant_id,
+        actor_id=user.user_id,
+        assigned_odc_id=payload.assigned_odc_id,
+        requested_odc_id=payload.requested_odc_id,
+        question=payload.question,
+    )
+
+
+@router.get("/fpt/mcp/ide-config", summary="A3: Get hardened MCP Gateway JSON config for CodeVista/VS Code/Cursor/Claude Code")
+def fpt_ide_mcp_config(
+    base_url: str = Query(default="http://127.0.0.1:8000"),
+    _user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    return get_ide_mcp_gateway_config(base_url=base_url)
+
+
+@router.post("/fpt/ops/ask", summary="A4: Query ISO 27001 / ISO 42001 / CMMI L5 & internal operations knowledge (iKhiến)")
+def fpt_internal_ops_ask(
+    payload: TemporalQuestionRequest,
+    _user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    return query_internal_ops_standards(payload.question)

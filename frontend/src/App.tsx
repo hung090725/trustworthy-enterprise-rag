@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   BarChart3,
   BookOpen,
+  Briefcase,
   Building2,
   Camera,
   CheckCircle2,
@@ -28,6 +29,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { toast } from "sonner";
+import { FptSuitePanel } from "@/components/FptSuitePanel";
 import { CivicLegalPanel, HouseholdTaxPanel } from "@/components/SolutionsPanels";
 import { RoadmapOpsPanel } from "@/components/RoadmapOpsPanel";
 import { PersonalVaultPanel, SmeGuardPanel } from "@/components/VaultAndSmePanels";
@@ -72,7 +74,7 @@ interface DocItem {
   char_count?: number;
 }
 
-type TabKey = "chat" | "docs" | "household" | "civic" | "vault" | "sme" | "studio" | "security" | "login";
+type TabKey = "chat" | "docs" | "fpt" | "household" | "civic" | "vault" | "sme" | "studio" | "security" | "login";
 
 const PALETTES = [
   { id: "emerald", label: "Xanh Ngọc (Dịu mắt)", sidebar: "bg-emerald-950 text-emerald-50 border-emerald-900" },
@@ -458,6 +460,7 @@ export default function App() {
   const navItems: Array<{ id: TabKey; label: string; icon: React.ReactNode }> = [
     { id: "chat", label: "AI Chat & Trích dẫn", icon: <MessageSquare className="h-4 w-4" /> },
     { id: "docs", label: "Tài liệu & Upload", icon: <FileText className="h-4 w-4" /> },
+    { id: "fpt", label: "FPT SDLC & ODC (Trục A)", icon: <Briefcase className="h-4 w-4" /> },
     { id: "household", label: "Hộ Kinh Doanh (G1)", icon: <Store className="h-4 w-4" /> },
     { id: "civic", label: "Hành chính & Luật (G2)", icon: <Landmark className="h-4 w-4" /> },
     { id: "vault", label: "Tủ Hồ Sơ Gia Đình (G3)", icon: <Home className="h-4 w-4" /> },
@@ -978,6 +981,9 @@ export default function App() {
               </Card>
             </div>
           )}
+
+          {/* TAB 2A: TRỤC A — FPT SOFTWARE SDLC, ODC, IDE MCP & iKHIẾN OPS */}
+          {tab === "fpt" && <FptSuitePanel authHeaders={authHeaders} />}
 
           {/* TAB 2B: GÓI 1 — HỘ KINH DOANH & THUẾ 2026 */}
           {tab === "household" && <HouseholdTaxPanel authHeaders={authHeaders} />}

@@ -928,3 +928,17 @@ def configure_byok_kek_endpoint(
         "tenant_id": user.tenant_id,
         "key_version": payload.key_version,
     }
+
+
+@router.get("/observability/traces", summary="List OpenTelemetry-compatible distributed RAG traces for current tenant")
+def list_rag_traces_endpoint(
+    limit: int = 20,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    from app.observability.tracing import rag_tracer
+
+    _require_admin_if_auth_enabled(user, {"admin", "org_admin", "super_admin", "auditor"})
+    return {
+        "tenant_id": user.tenant_id,
+        "traces": rag_tracer.list_traces(tenant_id=user.tenant_id, limit=max(1, min(limit, 100))),
+    }

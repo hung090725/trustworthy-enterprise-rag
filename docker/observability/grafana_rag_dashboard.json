@@ -1,0 +1,32 @@
+{
+  "title": "Trustworthy Enterprise RAG — Hyper-Scale Observability",
+  "uid": "trustworthy-rag-ops",
+  "schemaVersion": 39,
+  "version": 1,
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Total HTTP Requests",
+      "targets": [{ "expr": "rag_http_requests_total" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "RAG Verified Answers",
+      "targets": [{ "expr": "rag_answers_verified_total" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Estimated LLM Cost (USD)",
+      "targets": [{ "expr": "rag_estimated_cost_usd_total" }]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Average API Latency (ms)",
+      "targets": [{ "expr": "rag_http_latency_ms_avg" }]
+    }
+  ]
+}

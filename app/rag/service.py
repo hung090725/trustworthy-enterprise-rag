@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from app.ai.cost_accounting import estimate_llm_operation_cost, finops_budget_guard
 from app.evaluation.knowledge_gaps import knowledge_gap_queue
+from app.observability.tracing import rag_tracer
 from app.ai.embedding_service import estimate_token_count
 from app.ai.factory import create_embedding_provider, create_llm_provider
 from app.ai.ollama_client import AIProviderError, EmbeddingProvider, LLMProvider
@@ -274,23 +275,25 @@ def ask_question(
 
     scope_tenant = tenant_slug if user.tenant_id == DEMO_TENANT_ID else user.tenant_id
     tenant_quota_manager.check_and_consume_query(scope_tenant)
+    trace_id = rag_tracer.new_trace_id()
 
     cache_key = ""
     if use_cache:
-        cache_key = rag_answer_cache.build_key(
-            tenant_id=scope_tenant,
-            role=user.role,
-            department=user.department,
-            use_db=use_db,
-            top_k=top_k,
-            question=effective_question,
-            llm_key=getattr(llm, "llm_model", type(llm).__name__),
-            tenant_version=rag_answer_cache.get_tenant_version(scope_tenant),
-        )
-        cached = rag_answer_cache.get(cache_key)
-        if cached is not None:
-            _emit("cached", "Đã tìm thấy câu trả lời đã kiểm chứng trong cache.")
-            return cached
+        with rag_tracer.start_span(trace_id=trace_id, name="rag.cache", tenant_id=scope_tenant):
+            cache_key = rag_answer_cache.build_key(
+                tenant_id=scope_tenant,
+                role=user.role,
+                department=user.department,
+                use_db=use_db,
+                top_k=top_k,
+                question=effective_question,
+                llm_key=getattr(llm, "llm_model", type(llm).__name__),
+                tenant_version=rag_answer_cache.get_tenant_version(scope_tenant),
+            )
+            cached = rag_answer_cache.get(cache_key)
+            if cached is not None:
+                _emit("cached", "Đã tìm thấy câu trả lời đã kiểm chứng trong cache.")
+                return cached
 
     _emit("retrieving", "Đang truy xuất tài liệu được phân quyền...")
     query_embedding: list[float] | None = None
@@ -329,29 +332,32 @@ def ask_question(
                 min_vec = 0.45
 
     if hits is None:
-        hits = retrieve_authorized_hybrid(
-            user=effective_user,
-            query=effective_question,
-            candidates=active_candidates,
-            query_embedding=query_embedding,
-            top_k=max(top_k * 2, top_k),
-            min_lexical_score=min_lex,
-            min_vector_score=min_vec,
-        )
+        with rag_tracer.start_span(trace_id=trace_id, name="rag.retrieval", tenant_id=scope_tenant):
+            hits = retrieve_authorized_hybrid(
+                user=effective_user,
+                query=effective_question,
+                candidates=active_candidates,
+                query_embedding=query_embedding,
+                top_k=max(top_k * 2, top_k),
+                min_lexical_score=min_lex,
+                min_vector_score=min_vec,
+            )
     _emit("reranking", "Đang xếp hạng lại bằng chứng liên quan nhất...")
-    try:
-        hits = LexicalPhraseReranker().rerank(effective_question, hits, top_k=top_k)
-    except Exception:
-        # Graceful fallback to Hybrid RRF order if reranker fails
-        hits = hits[:top_k]
+    with rag_tracer.start_span(trace_id=trace_id, name="rag.reranker", tenant_id=scope_tenant):
+        try:
+            hits = LexicalPhraseReranker().rerank(effective_question, hits, top_k=top_k)
+        except Exception:
+            # Graceful fallback to Hybrid RRF order if reranker fails
+            hits = hits[:top_k]
     evidence = [hit.candidate for hit in hits]
 
     _emit("generating", "Đang tạo câu trả lời và kiểm chứng trích dẫn...")
     t_llm = time.perf_counter()
     try:
-        result = llm_circuit_breaker.call(
-            lambda: answer_with_evidence_verification(question=effective_question, evidence=evidence, llm=llm)
-        )
+        with rag_tracer.start_span(trace_id=trace_id, name="rag.llm_and_verifier", tenant_id=scope_tenant):
+            result = llm_circuit_breaker.call(
+                lambda: answer_with_evidence_verification(question=effective_question, evidence=evidence, llm=llm)
+            )
         metrics_collector.record_llm((time.perf_counter() - t_llm) * 1000.0, error=False)
     except (AIProviderError, CircuitOpenError) as exc:
         metrics_collector.record_llm((time.perf_counter() - t_llm) * 1000.0, error=True)

@@ -275,3 +275,65 @@ class IngestionJobManager:
 
     def shutdown(self, wait: bool = True) -> None:
         self._executor.shutdown(wait=wait)
+
+
+class IngestionEventType(str, Enum):
+    """Canonical event subjects for NATS JetStream / Kafka incremental ingestion pipelines."""
+
+    FILE_UPLOADED = "file.uploaded"
+    MALWARE_SCANNED = "malware.scanned"
+    PARSED = "parsed"
+    DIFF_CHECKED = "diff_checked"
+    EMBEDDED = "embedded"
+    INDEXED = "indexed"
+
+
+@dataclass(frozen=True)
+class IngestionPipelineEvent:
+    event_id: str
+    subject: str
+    tenant_id: str
+    job_id: str
+    timestamp: str
+    payload: dict[str, object]
+
+
+class IngestionEventBus:
+    """In-process + Valkey/NATS-compatible event bus tracking incremental indexing stages."""
+
+    def __init__(self, max_events: int = 500) -> None:
+        self._lock = threading.Lock()
+        self._max = max_events
+        self._events: list[IngestionPipelineEvent] = []
+
+    def publish(
+        self,
+        *,
+        event_type: IngestionEventType,
+        tenant_id: str,
+        job_id: str,
+        payload: dict[str, object] | None = None,
+    ) -> IngestionPipelineEvent:
+        ev = IngestionPipelineEvent(
+            event_id=str(uuid.uuid4()),
+            subject=event_type.value,
+            tenant_id=tenant_id,
+            job_id=job_id,
+            timestamp=datetime.now(timezone.utc).isoformat(),
+            payload=dict(payload or {}),
+        )
+        with self._lock:
+            self._events.append(ev)
+            if len(self._events) > self._max:
+                self._events = self._events[-self._max :]
+        return ev
+
+    def list_events(self, *, tenant_id: str, job_id: str | None = None) -> list[IngestionPipelineEvent]:
+        with self._lock:
+            return [
+                e for e in self._events
+                if e.tenant_id == tenant_id and (job_id is None or e.job_id == job_id)
+            ]
+
+
+ingestion_event_bus = IngestionEventBus()

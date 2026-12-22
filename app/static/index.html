@@ -4,10 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Trustworthy Enterprise RAG Platform</title>
-  <link rel="stylesheet" href="/static/styles.css?v=shadcn-dragon-3" />
+  <link rel="stylesheet" href="/static/styles.css?v=clean-themes-4" />
 </head>
 <body>
-  <canvas id="dragonCanvas" class="dragon-canvas" aria-hidden="true"></canvas>
   <div class="app-shell">
     <!-- SIDEBAR NAVIGATION -->
     <aside class="sidebar">
@@ -52,7 +51,12 @@
           <span id="healthBadge" class="badge" data-help="Trạng thái kết nối thực tế tới Neon PostgreSQL 16 và extension pgvector (/health/ready).">Đang kiểm tra DB...</span>
           <span id="authBadge" class="badge info" data-help="Trạng thái xác thực hiện tại: Demo RBAC (header) hoặc JWT đã đăng nhập.">Chế độ Demo RBAC</span>
           <button id="quickGuideBtn" class="badge info" type="button" data-help="Bấm để mở ngay trang Hướng dẫn sử dụng đầy đủ.">Hướng dẫn</button>
-          <button id="themeToggleBtn" class="badge" type="button" data-help="Chuyển đổi giao diện Sáng / Tối chuẩn shadcn/ui.">🌙 Chế độ Tối</button>
+          <select id="themeSelect" class="badge theme-select" aria-label="Chọn bảng màu giao diện" data-help="Đổi nhanh bảng màu giao diện êm mắt theo sở thích.">
+            <option value="emerald">🌿 Xanh Ngọc (Dịu mắt)</option>
+            <option value="ocean">🌊 Xanh Đại Dương</option>
+            <option value="violet">💜 Tím Thanh Lịch</option>
+            <option value="dark">🌙 Tối Dịu Mắt</option>
+          </select>
           <a class="badge" href="/docs" target="_blank" rel="noopener" data-help="Mở tài liệu Swagger OpenAPI để test trực tiếp từng REST API endpoint.">Swagger (/docs)</a>
         </div>
       </header>
@@ -406,6 +410,6 @@
 
   <div id="smartTooltip" class="smart-tooltip" role="tooltip" aria-hidden="true"></div>
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
-  <script src="/static/app.js?v=shadcn-dragon-3"></script>
+  <script src="/static/app.js?v=clean-themes-4"></script>
 </body>
 </html>

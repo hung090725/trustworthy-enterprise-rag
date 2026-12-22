@@ -20,6 +20,9 @@ from app.api.schemas import ErrorResponse, HealthResponse
 from app.channels.routes import router as channels_router
 from app.connectors.routes import router as connectors_router
 from app.core.config import settings
+from app.ecosystem.routes import router as ecosystem_router
+from app.mcp.routes import router as mcp_router
+from app.studio.routes import router as studio_router
 from app.core.exceptions import DocumentIngestionError
 from app.core.metrics import metrics_collector
 from app.core.security import api_rate_limiter
@@ -227,6 +230,9 @@ def create_app() -> FastAPI:
     application.include_router(rag_router)
     application.include_router(connectors_router)
     application.include_router(channels_router)
+    application.include_router(mcp_router)
+    application.include_router(studio_router)
+    application.include_router(ecosystem_router)
     return application
 
 

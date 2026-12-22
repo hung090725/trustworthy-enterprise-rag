@@ -434,6 +434,38 @@ def governed_sql_endpoint(
         )
 
 
+@router.get("/citations/preview", summary="Return authorized source chunk with exact character offsets for visual highlighting")
+def citation_preview_endpoint(
+    source_file: str,
+    chunk_index: int = 0,
+    quote: str = "",
+    user: AuthenticatedUser = Depends(resolve_request_user),
+    corpus: tuple[EvidenceCandidate, ...] = Depends(get_corpus),
+) -> dict[str, object]:
+    from app.core.security import can_access_document
+
+    for cand in corpus:
+        if cand.source_file == source_file and cand.chunk_index == chunk_index:
+            if not can_access_document(
+                user,
+                document_tenant_id=cand.tenant_id,
+                document_classification=cand.classification,
+                document_department=cand.department,
+            ):
+                raise DocumentReadError("Access denied for requested citation source.")
+            idx = cand.content.find(quote) if quote else -1
+            return {
+                "source_file": cand.source_file,
+                "chunk_index": cand.chunk_index,
+                "start_position": cand.start_position,
+                "end_position": cand.end_position,
+                "content": cand.content,
+                "highlight_start": idx if idx >= 0 else None,
+                "highlight_end": (idx + len(quote)) if idx >= 0 else None,
+            }
+    raise DocumentReadError(f"Citation source '{source_file}#chunk-{chunk_index}' not found.")
+
+
 @router.get("/history", summary="List persisted RAG chat history for current tenant/user")
 def rag_history_endpoint(
     user: AuthenticatedUser = Depends(resolve_request_user),

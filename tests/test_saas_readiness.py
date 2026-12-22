@@ -29,7 +29,7 @@ def test_industry_verticals_and_billing_quota_endpoints():
 
     q_res = client.get("/api/v1/admin/billing/quota", headers={"X-Demo-Role": "admin"})
     assert q_res.status_code == 200
-    assert q_res.json()["usage"]["plan_name"] == "starter"
+    assert q_res.json()["usage"]["plan_name"] == "enterprise"
 
     p_res = client.put(
         "/api/v1/admin/billing/plan",

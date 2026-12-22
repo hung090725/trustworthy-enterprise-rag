@@ -3,7 +3,7 @@
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0012_hyper_scale_halfvec_and_events"
+revision = "0012_hyper_scale_halfvec"
 down_revision = "0011_temporal_policy_and_kg"
 branch_labels = None
 depends_on = None

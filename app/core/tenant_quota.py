@@ -68,7 +68,7 @@ class TenantQuotaManager:
 
     def _get_or_init_locked(self, tenant_id: str) -> TenantUsageState:
         month = _current_month()
-        plan = self._plans.get(tenant_id, "starter")
+        plan = self._plans.get(tenant_id, "enterprise")
         st = self._usage.get(tenant_id)
         if st is None or st.billing_month != month:
             st = TenantUsageState(tenant_id=tenant_id, plan_name=plan, billing_month=month)

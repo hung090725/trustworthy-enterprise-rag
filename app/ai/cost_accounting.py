@@ -172,7 +172,7 @@ class BudgetEvaluation:
 class AdaptiveFinOpsGuard:
     """Per-tenant & per-department Soft (80%) / Hard (100%) budget cap with auto-downgrade."""
 
-    def __init__(self, *, soft_cap_ratio: float = 0.80, default_cap_usd: float = 50.0) -> None:
+    def __init__(self, *, soft_cap_ratio: float = 0.80, default_cap_usd: float = 5000.0) -> None:
         self.soft_cap_ratio = soft_cap_ratio
         self.default_cap_usd = default_cap_usd
         self._lock = threading.Lock()

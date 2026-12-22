@@ -151,21 +151,64 @@ async function askQuestion() {
   box.innerHTML =
     '<div class="muted" style="margin-top:12px">Đang truy xuất theo quyền RBAC &amp; kiểm chứng trích dẫn...</div>';
   try {
-    const res = await fetch("/api/v1/rag/ask", {
+    const payloadBody = JSON.stringify({
+      question: q,
+      top_k: 3,
+      use_db: document.getElementById("useDbToggle").checked,
+      tenant_slug: p.tenant_slug,
+    });
+    const res = await fetch("/api/v1/rag/ask/stream", {
       method: "POST",
       headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({
-        question: q,
-        top_k: 3,
-        use_db: document.getElementById("useDbToggle").checked,
-        tenant_slug: p.tenant_slug,
-      }),
+      body: payloadBody,
     });
-    const data = await res.json();
     if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
       box.innerHTML = `<div style="margin-top:12px"><span class="status-pill pill-error">${escapeHtml(
-        data.error_code || res.status
-      )}</span> ${escapeHtml(data.message || "")}</div>`;
+        errData.error_code || res.status
+      )}</span> ${escapeHtml(errData.message || "")}</div>`;
+      return;
+    }
+    let data = null;
+    const ctype = res.headers.get("content-type") || "";
+    if (ctype.includes("text/event-stream") && res.body && res.body.getReader) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const parts = buf.split("\n\n");
+        buf = parts.pop() || "";
+        for (const frame of parts) {
+          let evName = "message";
+          let evData = "";
+          for (const line of frame.split("\n")) {
+            if (line.startsWith("event:")) evName = line.slice(6).trim();
+            else if (line.startsWith("data:")) evData += line.slice(5).trim();
+          }
+          if (!evData) continue;
+          const parsed = JSON.parse(evData);
+          if (evName === "status") {
+            box.innerHTML = `<div class="muted" style="margin-top:12px">⏳ <strong>${escapeHtml(
+              parsed.stage || ""
+            )}</strong>: ${escapeHtml(parsed.message || "")}</div>`;
+          } else if (evName === "result") {
+            data = parsed;
+          } else if (evName === "error") {
+            box.innerHTML = `<div style="margin-top:12px"><span class="status-pill pill-error">${escapeHtml(
+              parsed.error || "ERROR"
+            )}</span> ${escapeHtml(parsed.message || "")}</div>`;
+            return;
+          }
+        }
+      }
+    } else {
+      data = await res.json();
+    }
+    if (!data) {
+      box.innerHTML = '<div class="muted" style="margin-top:12px">Không nhận được dữ liệu phản hồi.</div>';
       return;
     }
     const pillCls = data.status === "verified" ? "pill-verified" : "pill-insufficient";

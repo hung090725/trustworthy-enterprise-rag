@@ -3,7 +3,7 @@
 from collections.abc import Generator
 import logging
 
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, NullPool, create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
@@ -12,25 +12,51 @@ logger = logging.getLogger(__name__)
 
 _engine: Engine | None = None
 _session_factory: sessionmaker[Session] | None = None
+_read_engine: Engine | None = None
+_read_session_factory: sessionmaker[Session] | None = None
+
+
+def _build_engine(url: str) -> Engine:
+    if settings.db_use_pgbouncer:
+        # Transaction pooling in PgBouncer requires NullPool on the SQLAlchemy side
+        # and disabled server-side prepared statements in psycopg3.
+        return create_engine(
+            url,
+            poolclass=NullPool,
+            connect_args={"prepare_threshold": None},
+            future=True,
+        )
+    return create_engine(
+        url,
+        pool_pre_ping=True,
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+        pool_timeout=settings.db_pool_timeout,
+        future=True,
+    )
 
 
 def get_engine() -> Engine:
-    """Create (lazily) and return the SQLAlchemy Engine for PostgreSQL + pgvector."""
+    """Create (lazily) and return the primary SQLAlchemy Engine for PostgreSQL + pgvector."""
     global _engine
     if _engine is None:
         if not settings.database_url:
             raise RuntimeError(
                 "DATABASE_URL is not configured. Copy .env.example to .env and configure PostgreSQL."
             )
-        _engine = create_engine(
-            settings.database_url,
-            pool_pre_ping=True,
-            pool_size=settings.db_pool_size,
-            max_overflow=settings.db_max_overflow,
-            pool_timeout=settings.db_pool_timeout,
-            future=True,
-        )
+        _engine = _build_engine(settings.database_url)
     return _engine
+
+
+def get_read_engine() -> Engine:
+    """Return Read Replica engine when DATABASE_READ_URL is set, otherwise primary engine."""
+    global _read_engine
+    read_url = (settings.database_read_url or "").strip()
+    if not read_url:
+        return get_engine()
+    if _read_engine is None:
+        _read_engine = _build_engine(read_url)
+    return _read_engine
 
 
 def get_session_factory() -> sessionmaker[Session]:
@@ -46,14 +72,39 @@ def get_session_factory() -> sessionmaker[Session]:
     return _session_factory
 
 
+def get_read_session_factory() -> sessionmaker[Session]:
+    """Return a lazily initialized sessionmaker bound to the Read Replica (or primary)."""
+    global _read_session_factory
+    if not (settings.database_read_url or "").strip():
+        return get_session_factory()
+    if _read_session_factory is None:
+        _read_session_factory = sessionmaker(
+            bind=get_read_engine(),
+            autoflush=False,
+            autocommit=False,
+            expire_on_commit=False,
+        )
+    return _read_session_factory
+
+
 def get_db() -> Generator[Session, None, None]:
-    """FastAPI dependency yielding a database session and resetting tenant context on close."""
+    """FastAPI dependency yielding a primary DB session and resetting tenant context on close."""
     session = get_session_factory()()
     try:
         yield session
     except Exception:
         session.rollback()
         raise
+    finally:
+        reset_tenant_context(session)
+        session.close()
+
+
+def get_read_db() -> Generator[Session, None, None]:
+    """FastAPI dependency yielding a read-replica DB session for RAG queries."""
+    session = get_read_session_factory()()
+    try:
+        yield session
     finally:
         reset_tenant_context(session)
         session.close()

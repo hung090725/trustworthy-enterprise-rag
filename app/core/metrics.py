@@ -183,6 +183,25 @@ class MetricsCollector:
                 },
             }
 
+    def sync_to_distributed_store(self, worker_id: str = "api-1") -> bool:
+        """Persist worker metrics snapshot to Valkey/Redis when REDIS_URL is configured."""
+        from app.core.config import settings
+
+        if not settings.redis_url:
+            return False
+        try:
+            import json
+            from app.core.distributed_store import get_distributed_store
+
+            get_distributed_store().set(
+                f"metrics:worker:{worker_id}",
+                json.dumps(self.snapshot(), ensure_ascii=False),
+                ttl_seconds=120,
+            )
+            return True
+        except Exception:
+            return False
+
     def reset(self) -> None:
         with self._lock:
             self.total_requests = 0

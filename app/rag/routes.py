@@ -1,9 +1,13 @@
 """FastAPI router for Evidence-first question answering and citation verification."""
 
 from dataclasses import asdict
+import json
 from pathlib import Path
+import queue
+import threading
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
 
 from app.ai.ollama_client import LLMProvider
 from app.api.schemas import ErrorResponse
@@ -132,34 +136,14 @@ def list_demo_profiles() -> list[DemoProfileSchema]:
     return [DemoProfileSchema(**p) for p in DEMO_PROFILES]
 
 
-@router.post(
-    "/ask",
-    response_model=AskResponse,
-    responses={
-        401: {"model": ErrorResponse},
-        403: {"model": ErrorResponse},
-        502: {"model": ErrorResponse},
-        503: {"model": ErrorResponse},
-    },
-    summary="Ask a question: authorized retrieval -> LLM claims -> backend citation verification",
-)
-def ask_endpoint(
+def _build_ask_response(
+    *,
     payload: AskRequest,
-    user: AuthenticatedUser = Depends(resolve_request_user),
-    corpus: tuple[EvidenceCandidate, ...] = Depends(get_corpus),
-    llm: LLMProvider = Depends(get_llm),
+    user: AuthenticatedUser,
+    result: EvidenceFirstResult,
+    hits,
+    data_source: str,
 ) -> AskResponse:
-    """Answer only from evidence the caller may read; unverified claims are never returned as answer."""
-    result, hits, data_source = ask_question(
-        question=payload.question,
-        top_k=payload.top_k,
-        user=user,
-        corpus=corpus,
-        llm=llm,
-        use_db=payload.use_db,
-        tenant_slug=payload.tenant_slug,
-        use_cache=True,
-    )
     conv_id: str | None = None
     msg_id: str | None = None
     if payload.use_db and settings.database_url:
@@ -206,6 +190,106 @@ def ask_endpoint(
             )
             for hit in hits
         ],
+    )
+
+
+@router.post(
+    "/ask",
+    response_model=AskResponse,
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        502: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
+    summary="Ask a question: authorized retrieval -> LLM claims -> backend citation verification",
+)
+def ask_endpoint(
+    payload: AskRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+    corpus: tuple[EvidenceCandidate, ...] = Depends(get_corpus),
+    llm: LLMProvider = Depends(get_llm),
+) -> AskResponse:
+    """Answer only from evidence the caller may read; unverified claims are never returned as answer."""
+    result, hits, data_source = ask_question(
+        question=payload.question,
+        top_k=payload.top_k,
+        user=user,
+        corpus=corpus,
+        llm=llm,
+        use_db=payload.use_db,
+        tenant_slug=payload.tenant_slug,
+        use_cache=True,
+    )
+    return _build_ask_response(
+        payload=payload,
+        user=user,
+        result=result,
+        hits=hits,
+        data_source=data_source,
+    )
+
+
+def _sse_frame(event: str, data: dict[str, object]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@router.post(
+    "/ask/stream",
+    summary="Stream RAG progress stages and verified answer over Server-Sent Events (SSE)",
+)
+def ask_stream_endpoint(
+    payload: AskRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+    corpus: tuple[EvidenceCandidate, ...] = Depends(get_corpus),
+    llm: LLMProvider = Depends(get_llm),
+) -> StreamingResponse:
+    """Stream real-time retrieval, generation, citation verification, and final verified result via SSE."""
+    events: queue.Queue[str | None] = queue.Queue()
+
+    def _run() -> None:
+        try:
+            result, hits, data_source = ask_question(
+                question=payload.question,
+                top_k=payload.top_k,
+                user=user,
+                corpus=corpus,
+                llm=llm,
+                use_db=payload.use_db,
+                tenant_slug=payload.tenant_slug,
+                use_cache=True,
+                on_stage=lambda stage, message: events.put(
+                    _sse_frame("status", {"stage": stage, "message": message})
+                ),
+            )
+            events.put(_sse_frame("status", {"stage": "verifying", "message": "Đã hoàn tất kiểm chứng trích dẫn."}))
+            resp = _build_ask_response(
+                payload=payload,
+                user=user,
+                result=result,
+                hits=hits,
+                data_source=data_source,
+            )
+            events.put(_sse_frame("result", resp.model_dump()))
+            events.put(_sse_frame("done", {"ok": True}))
+        except Exception as exc:
+            events.put(_sse_frame("error", {"error": type(exc).__name__, "message": str(exc)}))
+        finally:
+            events.put(None)
+
+    threading.Thread(target=_run, daemon=True, name="rag-sse-stream").start()
+
+    def _iter_frames():
+        while True:
+            frame = events.get()
+            if frame is None:
+                break
+            yield frame
+
+    return StreamingResponse(
+        _iter_frames(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 

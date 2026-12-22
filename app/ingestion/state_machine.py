@@ -5,6 +5,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from enum import Enum
+import json
 import threading
 import uuid
 
@@ -236,6 +237,31 @@ class IngestionJobManager:
     ) -> Future[IngestionJobRecord]:
         """Submit job execution to the bounded in-process ThreadPoolExecutor."""
         return self._executor.submit(self.run_with_retries, job_id, worker_fn)
+
+    @staticmethod
+    def enqueue_distributed_task(payload: dict[str, object], *, queue_key: str = "ingestion:queue") -> int:
+        """Push an ingestion job payload onto the Valkey/Redis distributed worker queue."""
+        from app.core.distributed_store import get_distributed_store
+
+        return get_distributed_store().lpush(queue_key, json.dumps(payload, ensure_ascii=False))
+
+    @staticmethod
+    def pop_distributed_task(*, queue_key: str = "ingestion:queue") -> dict[str, object] | None:
+        """Pop the oldest ingestion job payload from the Valkey/Redis distributed worker queue."""
+        from app.core.distributed_store import get_distributed_store
+
+        raw = get_distributed_store().rpop(queue_key)
+        if raw is None:
+            return None
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else None
+
+    @staticmethod
+    def distributed_queue_depth(*, queue_key: str = "ingestion:queue") -> int:
+        """Return number of pending tasks in the distributed queue."""
+        from app.core.distributed_store import get_distributed_store
+
+        return get_distributed_store().llen(queue_key)
 
     def get_metrics(self, tenant_id: str | None = None) -> dict[str, int]:
         """Return per-state job counts for monitoring."""

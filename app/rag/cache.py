@@ -1,14 +1,19 @@
-"""Tenant- and RBAC-isolated TTL Answer Cache to reduce LLM latency and token cost safely."""
+"""Tenant- and RBAC-isolated TTL Answer Cache with optional Valkey/Redis distributed backend."""
 
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import hashlib
+import json
+import re
 import threading
 import time
 import unicodedata
 
-from app.rag.evidence_first import EvidenceFirstResult
-from app.retrieval.hybrid import RetrievedEvidence
+from app.core.config import settings
+from app.rag.evidence_first import CitationVerification, EvidenceFirstResult
+from app.retrieval.hybrid import EvidenceCandidate, RetrievedEvidence
+
+_PUNCT_RE = re.compile(r"[?!.,;:]+$")
 
 
 @dataclass(frozen=True)
@@ -19,8 +24,71 @@ class _CacheEntry:
     expires_at: float
 
 
+def _serialize_payload(
+    result: EvidenceFirstResult,
+    hits: list[RetrievedEvidence],
+    data_source: str,
+) -> str:
+    payload = {
+        "result": {
+            "question": result.question,
+            "status": result.status,
+            "answer": result.answer,
+            "verification_ratio": result.verification_ratio,
+            "verified_claims": [asdict(c) for c in result.verified_claims],
+            "rejected_claims": [asdict(c) for c in result.rejected_claims],
+            "has_contradiction": result.has_contradiction,
+            "contradiction_note": result.contradiction_note,
+            "source_count": result.source_count,
+        },
+        "hits": [
+            {
+                "candidate": asdict(h.candidate),
+                "vector_score": h.vector_score,
+                "lexical_score": h.lexical_score,
+                "rrf_score": h.rrf_score,
+                "rank": h.rank,
+            }
+            for h in hits
+        ],
+        "data_source": data_source,
+    }
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def _deserialize_payload(raw: str) -> tuple[EvidenceFirstResult, list[RetrievedEvidence], str]:
+    data = json.loads(raw)
+    r = data["result"]
+    result = EvidenceFirstResult(
+        question=r["question"],
+        status=r["status"],
+        answer=r["answer"],
+        verification_ratio=float(r["verification_ratio"]),
+        verified_claims=tuple(CitationVerification(**c) for c in r.get("verified_claims", [])),
+        rejected_claims=tuple(CitationVerification(**c) for c in r.get("rejected_claims", [])),
+        has_contradiction=bool(r.get("has_contradiction", False)),
+        contradiction_note=r.get("contradiction_note"),
+        source_count=int(r.get("source_count", 0)),
+    )
+    hits = [
+        RetrievedEvidence(
+            candidate=EvidenceCandidate(**h["candidate"]),
+            vector_score=float(h["vector_score"]),
+            lexical_score=float(h["lexical_score"]),
+            rrf_score=float(h["rrf_score"]),
+            rank=int(h["rank"]),
+        )
+        for h in data.get("hits", [])
+    ]
+    return result, hits, str(data["data_source"])
+
+
 class TenantScopedAnswerCache:
-    """Thread-safe LRU + TTL cache keyed strictly by (tenant, role, department, data_source, query)."""
+    """Thread-safe LRU + TTL cache keyed strictly by (tenant, role, department, data_source, query).
+
+    Uses Valkey/Redis automatically when REDIS_URL is configured so multiple API containers
+    share cached verified answers across horizontal replicas.
+    """
 
     def __init__(self, *, max_entries: int = 256, ttl_seconds: int = 300) -> None:
         self.max_entries = max(1, max_entries)
@@ -40,10 +108,20 @@ class TenantScopedAnswerCache:
         llm_key: str = "",
     ) -> str:
         norm_q = " ".join(unicodedata.normalize("NFC", question).strip().lower().split())
+        norm_q = _PUNCT_RE.sub("", norm_q).strip()
         raw = f"{tenant_id}|{role}|{department or ''}|db={use_db}|k={top_k}|{llm_key}|{norm_q}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     def get(self, key: str) -> tuple[EvidenceFirstResult, list[RetrievedEvidence], str] | None:
+        if settings.redis_url:
+            try:
+                from app.core.distributed_store import get_distributed_store
+
+                raw = get_distributed_store().get(f"rag_cache:{key}")
+                if raw is not None:
+                    return _deserialize_payload(raw)
+            except Exception:
+                pass
         now = time.monotonic()
         with self._lock:
             entry = self._store.get(key)
@@ -63,6 +141,17 @@ class TenantScopedAnswerCache:
         hits: list[RetrievedEvidence],
         data_source: str,
     ) -> None:
+        if settings.redis_url:
+            try:
+                from app.core.distributed_store import get_distributed_store
+
+                get_distributed_store().set(
+                    f"rag_cache:{key}",
+                    _serialize_payload(result, hits, data_source),
+                    ttl_seconds=self.ttl_seconds,
+                )
+            except Exception:
+                pass
         now = time.monotonic()
         with self._lock:
             self._store[key] = _CacheEntry(

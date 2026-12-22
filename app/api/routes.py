@@ -326,7 +326,35 @@ async def upload_and_ingest_document(
                         created_doc_id = str(d_obj.id)
             return created_doc_id, res.total_chunks
 
-        ingestion_job_manager.submit_background(job.job_id, _bg_worker)
+        if settings.ingestion_queue_backend == "redis":
+            from app.ingestion.object_storage import get_object_storage
+
+            object_key = f"uploads/{user.tenant_id}/{job.job_id}_{filename}"
+            get_object_storage().put_bytes(
+                object_key,
+                raw_bytes,
+                content_type=file.content_type or "application/octet-stream",
+            )
+            ingestion_job_manager.enqueue_distributed_task(
+                {
+                    "job_id": job.job_id,
+                    "object_key": object_key,
+                    "source_file": filename,
+                    "extension": extension,
+                    "tenant_id": user.tenant_id,
+                    "tenant_slug": tenant_slug,
+                    "user_id": user.user_id,
+                    "classification": clean_classification,
+                    "department": clean_dept,
+                    "chunk_size": resolved_size,
+                    "chunk_overlap": resolved_overlap,
+                    "chunk_strategy": chunk_strategy,
+                    "persist_to_db": persist_to_db,
+                    "enable_ocr": enable_ocr,
+                }
+            )
+        else:
+            ingestion_job_manager.submit_background(job.job_id, _bg_worker)
         return IngestResponse(
             source_file=filename,
             original_char_count=len(raw_bytes),

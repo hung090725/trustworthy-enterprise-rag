@@ -91,6 +91,17 @@ class Settings:
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_embedding_model: str = "nomic-embed-text"
     ollama_llm_model: str = "qwen2.5:7b"
+    # Enterprise infrastructure & distributed scale settings
+    database_read_url: str = ""
+    db_use_pgbouncer: bool = False
+    redis_url: str = ""
+    ingestion_queue_backend: str = "local"
+    object_storage_backend: str = "local"
+    s3_endpoint_url: str = "http://127.0.0.1:9000"
+    s3_bucket: str = "trustworthy-rag-uploads"
+    s3_region: str = "us-east-1"
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
     # Any provider exposing the OpenAI-compatible /embeddings and /chat/completions APIs
     openai_compatible_base_url: str = "http://127.0.0.1:1234/v1"
     openai_compatible_api_key: str = ""
@@ -229,6 +240,16 @@ def get_settings() -> Settings:
         max_file_size_bytes=max_file_size_bytes,
         allowed_extensions=_parse_extensions_env("ALLOWED_EXTENSIONS", (".txt",)),
         database_url=os.getenv("DATABASE_URL", "").strip(),
+        database_read_url=os.getenv("DATABASE_READ_URL", "").strip(),
+        db_use_pgbouncer=_parse_bool_env("DB_USE_PGBOUNCER", False),
+        redis_url=os.getenv("REDIS_URL", "").strip(),
+        ingestion_queue_backend=os.getenv("INGESTION_QUEUE_BACKEND", "local").strip().lower() or "local",
+        object_storage_backend=os.getenv("OBJECT_STORAGE_BACKEND", "local").strip().lower() or "local",
+        s3_endpoint_url=os.getenv("S3_ENDPOINT_URL", "http://127.0.0.1:9000").strip().rstrip("/"),
+        s3_bucket=os.getenv("S3_BUCKET", "trustworthy-rag-uploads").strip(),
+        s3_region=os.getenv("S3_REGION", "us-east-1").strip(),
+        s3_access_key_id=os.getenv("S3_ACCESS_KEY_ID", "").strip(),
+        s3_secret_access_key=os.getenv("S3_SECRET_ACCESS_KEY", "").strip(),
         db_pool_size=db_pool_size,
         db_max_overflow=db_max_overflow,
         db_pool_timeout=db_pool_timeout,

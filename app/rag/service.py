@@ -1,5 +1,6 @@
 """End-to-end question answering service: authorized retrieval -> LLM claims -> citation verification."""
 
+from collections.abc import Callable
 from functools import lru_cache
 import json
 import time
@@ -19,7 +20,7 @@ from app.core.resilience import CircuitOpenError, embedding_circuit_breaker, llm
 from app.core.security import VALID_ROLES, AuthenticatedUser, get_optional_user, require_auth
 from app.db.models import Tenant
 from app.db.repository import DocumentRepository
-from app.db.session import get_session_factory
+from app.db.session import get_read_session_factory, get_session_factory
 from app.evaluation.metrics import build_mock_corpus_candidates
 from app.rag.cache import rag_answer_cache
 from app.rag.evidence_first import EvidenceFirstResult, answer_with_evidence_verification
@@ -147,7 +148,7 @@ def _fetch_db_candidates(
     if not settings.database_url:
         return [], user
 
-    SessionLocal = get_session_factory()
+    SessionLocal = get_read_session_factory() if settings.database_read_url else get_session_factory()
     with SessionLocal() as session:
         tenant = _resolve_tenant_row(session, user, tenant_slug)
         if tenant is None:
@@ -173,7 +174,7 @@ def _search_db_pgvector_bounded(
     """Push cosine + FTS ranking into PostgreSQL to keep Python RAM O(1) and avoid OOM/Swap."""
     if not settings.database_url:
         return None
-    SessionLocal = get_session_factory()
+    SessionLocal = get_read_session_factory() if settings.database_read_url else get_session_factory()
     with SessionLocal() as session:
         bind = session.get_bind()
         if bind is None or bind.dialect.name != "postgresql":
@@ -246,8 +247,13 @@ def ask_question(
     tenant_slug: str = "abc-corp",
     embedder: EmbeddingProvider | None = None,
     use_cache: bool = False,
+    on_stage: Callable[[str, str], None] | None = None,
 ) -> tuple[EvidenceFirstResult, list[RetrievedEvidence], str]:
     """Retrieve only authorized evidence, then generate and verify atomic claims."""
+    def _emit(stage: str, msg: str) -> None:
+        if on_stage is not None:
+            on_stage(stage, msg)
+
     cache_key = ""
     if use_cache:
         cache_key = rag_answer_cache.build_key(
@@ -261,8 +267,10 @@ def ask_question(
         )
         cached = rag_answer_cache.get(cache_key)
         if cached is not None:
+            _emit("cached", "Đã tìm thấy câu trả lời đã kiểm chứng trong cache.")
             return cached
 
+    _emit("retrieving", "Đang truy xuất tài liệu được phân quyền...")
     query_embedding: list[float] | None = None
     active_candidates: list[EvidenceCandidate] | tuple[EvidenceCandidate, ...] = corpus
     data_source = "in_memory"
@@ -308,6 +316,7 @@ def ask_question(
             min_lexical_score=min_lex,
             min_vector_score=min_vec,
         )
+    _emit("reranking", "Đang xếp hạng lại bằng chứng liên quan nhất...")
     try:
         hits = LexicalPhraseReranker().rerank(question, hits, top_k=top_k)
     except Exception:
@@ -315,6 +324,7 @@ def ask_question(
         hits = hits[:top_k]
     evidence = [hit.candidate for hit in hits]
 
+    _emit("generating", "Đang tạo câu trả lời và kiểm chứng trích dẫn...")
     t_llm = time.perf_counter()
     try:
         result = llm_circuit_breaker.call(

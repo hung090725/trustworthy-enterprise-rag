@@ -162,6 +162,16 @@ class LoginProtectionGuard:
     def check_allowed(self, subject_key: str) -> None:
         """Raise AuthenticationError if the subject is currently locked out."""
         now = self._clock()
+        if self._clock is time.monotonic and settings.redis_url:
+            try:
+                from app.core.distributed_store import get_distributed_store
+
+                if get_distributed_store().get(f"lockout:{subject_key}") == "1":
+                    raise AuthenticationError("Account temporarily locked due to repeated failed login attempts.")
+            except AuthenticationError:
+                raise
+            except Exception:
+                pass
         if self._clock is time.monotonic and settings.database_url:
             if self._db_is_locked(subject_key, now):
                 raise AuthenticationError("Account temporarily locked due to repeated failed login attempts.")
@@ -175,6 +185,17 @@ class LoginProtectionGuard:
     def record_failure(self, subject_key: str) -> None:
         """Record a failed login attempt and lock out if threshold is reached."""
         now = self._clock()
+        if self._clock is time.monotonic and settings.redis_url:
+            try:
+                from app.core.distributed_store import get_distributed_store
+
+                store = get_distributed_store()
+                fails = store.incr_with_ttl(f"login_fail:{subject_key}", self.window_seconds)
+                if fails >= self.max_attempts:
+                    store.set(f"lockout:{subject_key}", "1", ttl_seconds=self.lockout_seconds)
+                    store.delete(f"login_fail:{subject_key}")
+            except Exception:
+                pass
         if self._clock is time.monotonic and settings.database_url:
             self._db_record_failure(subject_key, now)
         with self._lock:
@@ -188,6 +209,15 @@ class LoginProtectionGuard:
 
     def record_success(self, subject_key: str) -> None:
         """Reset failure counters after a successful login."""
+        if self._clock is time.monotonic and settings.redis_url:
+            try:
+                from app.core.distributed_store import get_distributed_store
+
+                store = get_distributed_store()
+                store.delete(f"login_fail:{subject_key}")
+                store.delete(f"lockout:{subject_key}")
+            except Exception:
+                pass
         if self._clock is time.monotonic and settings.database_url:
             self._db_clear_subject(subject_key)
         with self._lock:
@@ -280,6 +310,14 @@ class ApiRateLimiter:
 
     def allow(self, key: str) -> bool:
         now = self._clock()
+        if self._clock is time.monotonic and settings.redis_url:
+            try:
+                from app.core.distributed_store import get_distributed_store
+
+                count = get_distributed_store().incr_with_ttl(f"rl:{key}", self.window_seconds)
+                return count <= self.max_requests
+            except Exception:
+                pass
         if self._clock is time.monotonic and settings.database_url:
             db_res = self._db_allow(key, now)
             if db_res is not None:

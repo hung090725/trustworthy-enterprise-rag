@@ -399,3 +399,54 @@ def _semantic_chunk(
     else:
         chunks.append(TextChunk(source_file, len(chunks), text[grp_start:grp_end], grp_start, grp_end))
     return chunks
+
+
+@dataclass(frozen=True)
+class ParentChildChunk:
+    """Two-tier Contextual Retrieval unit: small child chunk for retrieval + full parent section for LLM."""
+
+    source_file: str
+    parent_index: int
+    child_index: int
+    contextual_child_content: str
+    raw_child_content: str
+    parent_content: str
+    section: str | None = None
+
+
+def build_parent_child_chunks(
+    text: str,
+    source_file: str,
+    *,
+    parent_size: int = 1200,
+    child_size: int = 260,
+    child_overlap: int = 40,
+) -> list[ParentChildChunk]:
+    """Split text into structure-aware Parent sections, then 200-300 char Child chunks with Contextual Header."""
+    if not text.strip():
+        return []
+    parents = chunk_structured_document(
+        text,
+        source_file,
+        parent_size,
+        min(100, parent_size // 6),
+        strategy="structure_aware",
+    )
+    results: list[ParentChildChunk] = []
+    for p_idx, parent in enumerate(parents):
+        children = chunk_text(parent.content, source_file, chunk_size=child_size, chunk_overlap=child_overlap)
+        sec_label = parent.section or f"Phần {p_idx + 1}"
+        header = f"[Tài liệu: {source_file} | Mục: {sec_label}] "
+        for child in children:
+            results.append(
+                ParentChildChunk(
+                    source_file=source_file,
+                    parent_index=p_idx,
+                    child_index=len(results),
+                    contextual_child_content=header + child.content,
+                    raw_child_content=child.content,
+                    parent_content=parent.content,
+                    section=parent.section,
+                )
+            )
+    return results

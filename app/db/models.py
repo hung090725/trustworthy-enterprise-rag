@@ -231,6 +231,11 @@ class Document(Base):
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    effective_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    effective_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    supersedes_document_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True
+    )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -245,6 +250,55 @@ class Document(Base):
         back_populates="document", cascade="all, delete-orphan"
     )
     versions: Mapped[list["DocumentVersion"]] = relationship(back_populates="document", cascade="all, delete-orphan")
+
+
+class KnowledgeEntity(Base):
+    """Knowledge Graph entity node scoped strictly per tenant (Policy, Department, Role, Process)."""
+
+    __tablename__ = "kg_entities"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "entity_type", "canonical_name", name="uq_kg_entity_tenant_type_name"),
+        Index("ix_kg_entities_tenant_type", "tenant_id", "entity_type"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    entity_type: Mapped[str] = mapped_column(String(48), nullable=False)
+    canonical_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    source_document_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class KnowledgeEdge(Base):
+    """Directed Knowledge Graph relation between two tenant-scoped entities."""
+
+    __tablename__ = "kg_edges"
+    __table_args__ = (
+        Index("ix_kg_edges_tenant_src", "tenant_id", "source_entity_id"),
+        Index("ix_kg_edges_tenant_dst", "tenant_id", "target_entity_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    source_entity_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("kg_entities.id", ondelete="CASCADE"), nullable=False
+    )
+    relation_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_entity_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("kg_entities.id", ondelete="CASCADE"), nullable=False
+    )
+    weight: Mapped[float] = mapped_column(Float, nullable=False, default=1.0, server_default="1.0")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class DocumentVersion(Base):

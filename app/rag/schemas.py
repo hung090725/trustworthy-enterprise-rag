@@ -133,6 +133,16 @@ class HitlConfirmRequest(BaseModel):
     comment: str | None = Field(default=None, max_length=500)
 
 
+class GraphQueryRequest(BaseModel):
+    query: str = Field(..., min_length=2, max_length=500)
+    max_hops: int = Field(default=3, ge=1, le=5)
+
+
+class GovernedSqlRequest(BaseModel):
+    sql: str = Field(..., min_length=6, max_length=4000)
+    max_rows: int = Field(default=50, ge=1, le=200)
+
+
 class DemoProfileSchema(BaseModel):
     id: str
     label: str

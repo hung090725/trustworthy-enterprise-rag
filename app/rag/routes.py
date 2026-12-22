@@ -32,6 +32,8 @@ from app.rag.schemas import (
     DemoProfileSchema,
     DocumentDiffRequest,
     FeedbackRequest,
+    GovernedSqlRequest,
+    GraphQueryRequest,
     HitlConfirmRequest,
     HitlDraftRequest,
     RetrievedEvidenceSchema,
@@ -39,7 +41,9 @@ from app.rag.schemas import (
     VerifyClaimsRequest,
     VerifyClaimsResponse,
 )
+from app.rag.text_to_sql import execute_governed_sql, validate_readonly_sql
 from app.rag.workflows import compare_document_versions, hitl_action_store, run_compliance_audit
+from app.retrieval.graph_rag import knowledge_graph_store
 from app.rag.service import (
     DEMO_PROFILES,
     _resolve_tenant_row,
@@ -387,6 +391,47 @@ def confirm_hitl_action_endpoint(
         return asdict(rec)
     except KeyError as exc:
         raise DocumentReadError(str(exc)) from exc
+
+
+@router.post("/graph/query", summary="Multi-hop Knowledge Graph impact traversal scoped by tenant")
+def graph_query_endpoint(
+    payload: GraphQueryRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    return knowledge_graph_store.traverse_impact(
+        tenant_id=user.tenant_id,
+        start_query=payload.query,
+        max_hops=payload.max_hops,
+    )
+
+
+@router.post("/sql/query", summary="Execute a governed read-only SELECT query under tenant RLS")
+def governed_sql_endpoint(
+    payload: GovernedSqlRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    if user.role not in {"admin", "org_admin", "super_admin", "department_manager", "auditor"}:
+        from app.core.exceptions import AuthorizationError
+
+        raise AuthorizationError("Only authorized analysts, managers, or admins may execute governed SQL queries.")
+    validate_readonly_sql(payload.sql)
+    if not settings.database_url:
+        return {
+            "tenant_id": user.tenant_id,
+            "governed_by_rls": False,
+            "validated_readonly": True,
+            "row_count": 0,
+            "columns": [],
+            "rows": [],
+        }
+    SessionLocal = get_session_factory()
+    with SessionLocal() as session:
+        return execute_governed_sql(
+            session,
+            tenant_id=user.tenant_id,
+            sql=payload.sql,
+            max_rows=payload.max_rows,
+        )
 
 
 @router.get("/history", summary="List persisted RAG chat history for current tenant/user")

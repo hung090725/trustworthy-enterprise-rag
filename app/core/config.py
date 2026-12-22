@@ -24,6 +24,17 @@ def _parse_int_env(name: str, default: int) -> int:
         raise ValueError(f"Environment variable {name} must be an integer, got: {raw!r}") from exc
 
 
+def _parse_float_env(name: str, default: float) -> float:
+    """Parse a float environment variable safely with fallback."""
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        return float(raw)
+    except ValueError as exc:
+        raise ValueError(f"Environment variable {name} must be a float, got: {raw!r}") from exc
+
+
 def _parse_bool_env(name: str, default: bool) -> bool:
     """Parse a boolean environment variable safely."""
     raw = os.getenv(name)
@@ -95,6 +106,12 @@ class Settings:
     pgvector_hnsw_ef_search: int = 100
     pgvector_hnsw_iterative_scan: str = "relaxed_order"
     pgvector_hnsw_max_scan_tuples: int = 20000
+    reranker_provider: str = "auto"
+    reranker_endpoint_url: str = ""
+    reranker_model: str = "BAAI/bge-reranker-v2-m3"
+    reranker_api_key: str = ""
+    rrf_dense_weight: float = 0.70
+    rrf_lexical_weight: float = 0.30
     database_read_url: str = ""
     db_use_pgbouncer: bool = False
     redis_url: str = ""
@@ -254,6 +271,12 @@ def get_settings() -> Settings:
             os.getenv("PGVECTOR_HNSW_ITERATIVE_SCAN", "relaxed_order").strip().lower() or "relaxed_order"
         ),
         pgvector_hnsw_max_scan_tuples=_parse_int_env("PGVECTOR_HNSW_MAX_SCAN_TUPLES", 20000),
+        reranker_provider=os.getenv("RERANKER_PROVIDER", "auto").strip().lower() or "auto",
+        reranker_endpoint_url=os.getenv("RERANKER_ENDPOINT_URL", "").strip(),
+        reranker_model=os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3").strip(),
+        reranker_api_key=os.getenv("RERANKER_API_KEY", "").strip(),
+        rrf_dense_weight=_parse_float_env("RRF_DENSE_WEIGHT", 0.70),
+        rrf_lexical_weight=_parse_float_env("RRF_LEXICAL_WEIGHT", 0.30),
         database_read_url=os.getenv("DATABASE_READ_URL", "").strip(),
         db_use_pgbouncer=_parse_bool_env("DB_USE_PGBOUNCER", False),
         redis_url=os.getenv("REDIS_URL", "").strip(),

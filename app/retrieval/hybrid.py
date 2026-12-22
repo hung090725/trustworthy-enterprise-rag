@@ -134,16 +134,26 @@ def fuse_rankings_rrf(
     lexical_ranked_ids: Sequence[str],
     *,
     rrf_k: int = 60,
+    dense_weight: float = 0.70,
+    lexical_weight: float = 0.30,
 ) -> dict[str, float]:
-    """Fuse vector and lexical ranked lists using Reciprocal Rank Fusion (RRF)."""
+    """Fuse vector and lexical ranked lists using Weighted Reciprocal Rank Fusion (RRF).
+
+    Prioritizes dense semantic similarity (default 0.70 vs 0.30) to prevent weak BM25/FTS scores
+    from dragging down Recall@5 on complex Vietnamese legal and enterprise documents.
+    """
     if rrf_k <= 0:
         raise ValueError("rrf_k must be > 0.")
 
+    # When only one modality has hits, preserve full 1.0 weight for clean scoring
+    eff_dense = dense_weight if lexical_ranked_ids else 1.0
+    eff_lex = lexical_weight if vector_ranked_ids else 1.0
+
     scores: dict[str, float] = {}
     for rank_idx, doc_id in enumerate(vector_ranked_ids, start=1):
-        scores[doc_id] = scores.get(doc_id, 0.0) + (1.0 / (rrf_k + rank_idx))
+        scores[doc_id] = scores.get(doc_id, 0.0) + (eff_dense / (rrf_k + rank_idx))
     for rank_idx, doc_id in enumerate(lexical_ranked_ids, start=1):
-        scores[doc_id] = scores.get(doc_id, 0.0) + (1.0 / (rrf_k + rank_idx))
+        scores[doc_id] = scores.get(doc_id, 0.0) + (eff_lex / (rrf_k + rank_idx))
     return scores
 
 
@@ -311,8 +321,8 @@ def build_pgvector_hybrid_sql() -> str:
         COALESCE(v.end_position, l.end_position) AS end_position,
         COALESCE(v.vector_score, 0.0) AS vector_score,
         COALESCE(l.lexical_score, 0.0) AS lexical_score,
-        COALESCE(1.0 / (:rrf_k + v.v_rank), 0.0)
-          + COALESCE(1.0 / (:rrf_k + l.l_rank), 0.0) AS rrf_score
+        COALESCE(0.70 / (:rrf_k + v.v_rank), 0.0)
+          + COALESCE(0.30 / (:rrf_k + l.l_rank), 0.0) AS rrf_score
     FROM vector_hits v
     FULL OUTER JOIN fts_hits l ON v.chunk_id = l.chunk_id
     ORDER BY rrf_score DESC

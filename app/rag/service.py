@@ -31,7 +31,7 @@ from app.rag.cache import rag_answer_cache
 from app.rag.evidence_first import EvidenceFirstResult, answer_with_evidence_verification
 from app.rag.query_rewriter import ConversationTurn, rewrite_conversational_query
 from app.retrieval.hybrid import EvidenceCandidate, RetrievedEvidence, retrieve_authorized_hybrid
-from app.retrieval.reranker import LexicalPhraseReranker
+from app.retrieval.reranker import LexicalPhraseReranker, get_configured_reranker
 
 # Demo tenant used when AUTH_ENABLED=false (local learning mode with mock ABC Corporation data only).
 DEMO_TENANT_ID = "tenant-abc-demo"
@@ -345,9 +345,15 @@ def ask_question(
     _emit("reranking", "Đang xếp hạng lại bằng chứng liên quan nhất...")
     with rag_tracer.start_span(trace_id=trace_id, name="rag.reranker", tenant_id=scope_tenant):
         try:
-            hits = LexicalPhraseReranker().rerank(effective_question, hits, top_k=top_k)
+            active_reranker = get_configured_reranker(
+                provider=settings.reranker_provider,
+                endpoint_url=settings.reranker_endpoint_url,
+                model=settings.reranker_model,
+                api_key=settings.reranker_api_key,
+            )
+            hits = active_reranker.rerank(effective_question, hits, top_k=top_k)
         except Exception:
-            # Graceful fallback to Hybrid RRF order if reranker fails
+            # Graceful fallback to Weighted Hybrid RRF order if reranker fails
             hits = hits[:top_k]
     evidence = [hit.candidate for hit in hits]
 

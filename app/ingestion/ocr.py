@@ -3,6 +3,7 @@
 import json
 import re
 from typing import Any
+import unicodedata
 
 from google import genai
 from google.genai import types
@@ -11,11 +12,27 @@ from app.core.config import settings
 from app.core.exceptions import DocumentReadError
 
 _MULTIMODAL_PROMPT = (
-    "Extract all content verbatim in reading order from this document. "
-    "For any tables, preserve them as clean Markdown tables with exact numbers and headers. "
-    "For charts, diagrams, or invoices/contracts, also include a concise structured summary of key metrics, "
-    "entities, dates, and amounts so downstream QA can calculate accurately."
+    "Extract all content verbatim in reading order from this Vietnamese/English business document. "
+    "CRITICAL RULES FOR REAL-WORLD VIETNAMESE DOCUMENTS:\n"
+    "1. Preserve ALL Vietnamese diacritics (sắc, huyền, hỏi, ngã, nặng) accurately in Unicode NFC.\n"
+    "2. If text is partially overlapped by red company stamps (dấu mộc đỏ), signatures, watermarks, "
+    "or photographed at a skew angle (hóa đơn chụp nghiêng), carefully reconstruct the underlying text "
+    "and exact numbers (amounts, tax IDs / MST, contract numbers, dates) without fabricating missing digits.\n"
+    "3. For financial/accounting tables spanning multiple rows or pages, preserve them as clean Markdown "
+    "tables with aligned headers, exact numeric values, and currency units (VNĐ/USD).\n"
+    "4. For charts, diagrams, invoices, or stamped contracts, append a concise structured summary of "
+    "key metrics, entities, effective dates, and total amounts."
 )
+
+
+def normalize_vietnamese_ocr_text(text: str) -> str:
+    """Normalize OCR output to NFC, repair hyphenated line wraps, and preserve Markdown tables."""
+    nfc = unicodedata.normalize("NFC", text).replace("\r\n", "\n").replace("\r", "\n")
+    # Remove invisible zero-width OCR artifacts
+    nfc = re.sub(r"[\u200b-\u200d\ufeff]", "", nfc)
+    # Collapse excessive blank lines while keeping table rows intact
+    nfc = re.sub(r"\n{3,}", "\n\n", nfc)
+    return nfc.strip()
 
 
 def parse_markdown_tables_to_json(markdown_text: str) -> list[dict[str, Any]]:
@@ -68,7 +85,7 @@ def extract_pdf_text_via_gemini_ocr(
                 prompt,
             ],
         )
-        text = (getattr(response, "text", None) or "").strip()
+        text = normalize_vietnamese_ocr_text(getattr(response, "text", None) or "")
         if preserve_tables and text:
             tables = parse_markdown_tables_to_json(text)
             if tables:

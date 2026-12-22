@@ -10,6 +10,7 @@ from app.rag.schemas import DocumentDiffRequest
 from app.rag.service import get_corpus, resolve_request_user
 from app.rag.workflows import compare_document_versions
 from app.retrieval.hybrid import EvidenceCandidate, retrieve_authorized_hybrid
+from app.studio.pptx_builder import build_verified_pptx_bytes
 
 router = APIRouter(prefix="/api/v1/studio", tags=["Verified Document Studio"])
 
@@ -146,3 +147,56 @@ def generate_onboarding_quiz(
             }
         )
     return {"topic": payload.topic, "total_questions": len(questions), "questions": questions}
+
+
+class StudioSlideDeckRequest(BaseModel):
+    title: str = Field(..., min_length=3, max_length=200)
+    topic: str = Field(..., min_length=2, max_length=500)
+    top_k: int = Field(default=5, ge=1, le=10)
+
+
+@router.post("/generate-slides", summary="Generate a citation-grounded PowerPoint presentation (.pptx)")
+def generate_verified_slides(
+    payload: StudioSlideDeckRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+    corpus: tuple[EvidenceCandidate, ...] = Depends(get_corpus),
+) -> Response:
+    hits = retrieve_authorized_hybrid(
+        user=user,
+        query=payload.topic,
+        candidates=corpus,
+        query_embedding=None,
+        top_k=payload.top_k,
+        min_lexical_score=0.05,
+        min_vector_score=0.0,
+    )
+    slides_data: list[tuple[str, list[str], str]] = []
+    if not hits:
+        slides_data.append(
+            (
+                "Không đủ bằng chứng được cấp quyền",
+                [f"Không tìm thấy tài liệu phù hợp chủ đề '{payload.topic}' trong phạm vi quyền hiện tại."],
+                f"Tenant: {user.tenant_id} · Role: {user.role}",
+            )
+        )
+    else:
+        for idx, h in enumerate(hits, start=1):
+            sentences = [s.strip() for s in h.candidate.content.splitlines() if s.strip()][:4]
+            slides_data.append(
+                (
+                    f"Bằng chứng #{idx}: {h.candidate.source_file}",
+                    sentences or [h.candidate.content[:300]],
+                    f"Nguồn xác minh: {h.candidate.source_file}#chunk-{h.candidate.chunk_index} "
+                    f"(chars {h.candidate.start_position}-{h.candidate.end_position})",
+                )
+            )
+    pptx_bytes = build_verified_pptx_bytes(
+        deck_title=payload.title,
+        subtitle=f"Chủ đề: {payload.topic} | Quyền truy xuất: {user.tenant_id}/{user.role}",
+        slides_data=slides_data,
+    )
+    return Response(
+        content=pptx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        headers={"Content-Disposition": 'attachment; filename="verified_presentation.pptx"'},
+    )

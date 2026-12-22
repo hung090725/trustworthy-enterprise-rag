@@ -6,7 +6,7 @@ import re
 from typing import Protocol
 import unicodedata
 
-from app.retrieval.hybrid import RetrievedEvidence, cosine_similarity
+from app.retrieval.hybrid import RetrievedEvidence, cosine_similarity, strip_vietnamese_accents
 
 _TOKEN_RE = re.compile(r"\w+", flags=re.UNICODE)
 
@@ -54,6 +54,7 @@ class LexicalPhraseReranker:
             return []
 
         norm_query = _normalize(query)
+        folded_query = strip_vietnamese_accents(norm_query)
         q_tokens = [t for t in _TOKEN_RE.findall(norm_query) if len(t) >= 2]
         q_bigrams = {
             f"{q_tokens[i]} {q_tokens[i + 1]}" for i in range(len(q_tokens) - 1)
@@ -62,14 +63,19 @@ class LexicalPhraseReranker:
         scored: list[tuple[float, RetrievedEvidence]] = []
         for item in candidates:
             norm_content = _normalize(item.candidate.content)
-            phrase_bonus = 0.05 if (len(norm_query) >= 6 and norm_query in norm_content) else 0.0
+            folded_content = strip_vietnamese_accents(norm_content)
+            phrase_bonus = 0.035 if (len(norm_query) >= 6 and norm_query in norm_content) else 0.0
+            if phrase_bonus == 0.0 and len(folded_query) >= 6 and folded_query in folded_content:
+                phrase_bonus = 0.02
 
             bigram_bonus = 0.0
             if q_bigrams:
                 hits = sum(1 for bg in q_bigrams if bg in norm_content)
-                bigram_bonus = 0.03 * (hits / len(q_bigrams))
+                bigram_bonus = 0.02 * (hits / len(q_bigrams))
 
-            combined = item.rrf_score + phrase_bonus + bigram_bonus
+            # Preserve strong dense semantic matches (prevents weak lexical noise overriding vector hits)
+            dense_guard = 0.04 * max(0.0, item.vector_score)
+            combined = item.rrf_score + dense_guard + phrase_bonus + bigram_bonus
             scored.append((combined, item))
 
         scored.sort(
@@ -176,3 +182,21 @@ class CrossEncoderApiReranker:
         except Exception:
             pass
         return self._fallback.rerank(query, candidates, top_k=top_k)
+
+
+def get_configured_reranker(
+    *,
+    provider: str = "auto",
+    endpoint_url: str = "",
+    model: str = "BAAI/bge-reranker-v2-m3",
+    api_key: str = "",
+) -> BaseReranker:
+    """Select active reranker: Cross-Encoder (e.g. bge-reranker-v2-m3) when configured, else LexicalPhraseReranker."""
+    mode = (provider or "auto").strip().lower()
+    if mode in {"auto", "cross_encoder"} and endpoint_url.strip():
+        return CrossEncoderApiReranker(
+            endpoint_url=endpoint_url.strip(),
+            model=model or "BAAI/bge-reranker-v2-m3",
+            api_key=api_key,
+        )
+    return LexicalPhraseReranker()

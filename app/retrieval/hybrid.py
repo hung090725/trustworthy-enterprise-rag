@@ -85,13 +85,25 @@ def strip_vietnamese_accents(text: str) -> str:
     return unicodedata.normalize("NFC", stripped).lower()
 
 
+_CJK_RUN_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]+")
+
+
 def _tokenize_vi(text: str, *, fold_accents: bool = False) -> set[str]:
+    """Tokenize Vietnamese/English words plus CJK bigrams for Japanese/multilingual specs (JA-EN-VI)."""
     normalized = strip_vietnamese_accents(text) if fold_accents else unicodedata.normalize("NFC", text).lower()
-    return {
+    tokens = {
         tok
         for tok in _TOKEN_RE.findall(normalized)
         if len(tok) >= 2 and tok not in _STOPWORDS
     }
+    # Add overlapping CJK 2-grams so Japanese compound terms (e.g. 画面仕様書, ログイン画面) match reliably
+    for run in _CJK_RUN_RE.findall(normalized):
+        if len(run) == 1:
+            tokens.add(run)
+        else:
+            for i in range(len(run) - 1):
+                tokens.add(run[i : i + 2])
+    return tokens
 
 
 def cosine_similarity(vec_a: Sequence[float], vec_b: Sequence[float]) -> float:
@@ -251,9 +263,11 @@ def retrieve_authorized_hybrid(
     return results
 
 
-def build_pgvector_hybrid_sql() -> str:
-    """Return parameterized PostgreSQL + pgvector + FTS (tsvector/GIN) + pg_trgm hybrid search SQL."""
-    return """
+def build_pgvector_hybrid_sql(*, use_halfvec: bool = False, embedding_dim: int = 768) -> str:
+    """Return parameterized PostgreSQL + pgvector (float32 or halfvec) + FTS (tsvector/GIN) + pg_trgm hybrid search SQL."""
+    vec_col = f"CAST(dc.embedding AS halfvec({embedding_dim}))" if use_halfvec else "dc.embedding"
+    vec_param = f"CAST(:query_embedding AS halfvec({embedding_dim}))" if use_halfvec else "CAST(:query_embedding AS vector)"
+    return f"""
     WITH vector_hits AS (
         SELECT
             dc.id AS chunk_id,
@@ -263,8 +277,8 @@ def build_pgvector_hybrid_sql() -> str:
             dc.content,
             dc.start_position,
             dc.end_position,
-            (1 - (dc.embedding <=> CAST(:query_embedding AS vector))) AS vector_score,
-            ROW_NUMBER() OVER (ORDER BY dc.embedding <=> CAST(:query_embedding AS vector) ASC) AS v_rank
+            (1 - ({vec_col} <=> {vec_param})) AS vector_score,
+            ROW_NUMBER() OVER (ORDER BY {vec_col} <=> {vec_param} ASC) AS v_rank
         FROM document_chunks dc
         JOIN documents d ON d.id = dc.document_id
         WHERE dc.tenant_id = :tenant_id
@@ -274,7 +288,7 @@ def build_pgvector_hybrid_sql() -> str:
           AND d.id = ANY(:allowed_document_ids)
           AND (CAST(:classification_filter AS text) IS NULL OR d.classification = CAST(:classification_filter AS text))
           AND (CAST(:department_filter AS text) IS NULL OR d.department = CAST(:department_filter AS text))
-        ORDER BY dc.embedding <=> CAST(:query_embedding AS vector) ASC
+        ORDER BY {vec_col} <=> {vec_param} ASC
         LIMIT :candidate_limit
     ),
     fts_hits AS (

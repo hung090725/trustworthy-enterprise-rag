@@ -106,6 +106,7 @@ class Settings:
     pgvector_hnsw_ef_search: int = 100
     pgvector_hnsw_iterative_scan: str = "relaxed_order"
     pgvector_hnsw_max_scan_tuples: int = 20000
+    pgvector_use_halfvec: bool = False
     reranker_provider: str = "auto"
     reranker_endpoint_url: str = ""
     reranker_model: str = "BAAI/bge-reranker-v2-m3"
@@ -271,6 +272,7 @@ def get_settings() -> Settings:
             os.getenv("PGVECTOR_HNSW_ITERATIVE_SCAN", "relaxed_order").strip().lower() or "relaxed_order"
         ),
         pgvector_hnsw_max_scan_tuples=_parse_int_env("PGVECTOR_HNSW_MAX_SCAN_TUPLES", 20000),
+        pgvector_use_halfvec=_parse_bool_env("PGVECTOR_USE_HALFVEC", False),
         reranker_provider=os.getenv("RERANKER_PROVIDER", "auto").strip().lower() or "auto",
         reranker_endpoint_url=os.getenv("RERANKER_ENDPOINT_URL", "").strip(),
         reranker_model=os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3").strip(),

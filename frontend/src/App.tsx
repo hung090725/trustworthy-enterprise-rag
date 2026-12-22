@@ -104,6 +104,7 @@ export default function App() {
   const [asking, setAsking] = useState<boolean>(false);
   const [streamStage, setStreamStage] = useState<string>("");
   const [askResult, setAskResult] = useState<AskResult | null>(null);
+  const [selectedCitationIdx, setSelectedCitationIdx] = useState<number>(0);
   const [history, setHistory] = useState<Array<{ question?: string; answer?: string; status?: string; created_at?: string }>>([]);
   const [listening, setListening] = useState<boolean>(false);
   const [capturing, setCapturing] = useState<boolean>(false);
@@ -714,18 +715,55 @@ export default function App() {
                         {askResult.answer}
                       </div>
                       {askResult.verified_claims?.length > 0 && (
-                        <div className="space-y-2 pt-1">
-                          <div className="text-xs font-semibold text-muted-foreground">
-                            Bằng chứng trích dẫn nguyên văn ({askResult.verified_claims.length}):
-                          </div>
-                          {askResult.verified_claims.map((c, idx) => (
-                            <div key={idx} className="rounded-lg border-l-4 border-l-primary border bg-card p-3 text-xs">
-                              <div className="font-mono text-[11px] font-semibold text-primary">
-                                {c.source_location || `${c.source_file}#chunk-${c.chunk_index ?? 0}`}
-                              </div>
-                              <div className="mt-1 italic text-muted-foreground">"{c.quote}"</div>
+                        <div className="space-y-2.5 pt-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-xs font-semibold text-muted-foreground">
+                              Đối chiếu Trích dẫn Song song ({askResult.verified_claims.length} nguồn xác minh):
                             </div>
-                          ))}
+                            <div className="flex flex-wrap gap-1">
+                              {askResult.verified_claims.map((_c, idx) => (
+                                <button
+                                  key={idx}
+                                  type="button"
+                                  onClick={() => setSelectedCitationIdx(idx)}
+                                  className={`rounded-md px-2 py-0.5 text-[11px] font-bold transition-colors ${
+                                    (selectedCitationIdx < askResult.verified_claims.length ? selectedCitationIdx : 0) === idx
+                                      ? "bg-primary text-primary-foreground"
+                                      : "bg-muted text-muted-foreground hover:bg-primary/15 hover:text-primary"
+                                  }`}
+                                >
+                                  [{idx + 1}]
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* Split-view Citation Inspector (NotebookLM-style side-by-side verification) */}
+                          {(() => {
+                            const safeIdx =
+                              selectedCitationIdx < askResult.verified_claims.length ? selectedCitationIdx : 0;
+                            const activeCit = askResult.verified_claims[safeIdx];
+                            return (
+                              <div className="grid gap-3 md:grid-cols-2">
+                                <div className="rounded-lg border bg-card p-3 text-xs space-y-1.5">
+                                  <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                    Nhận định AI [{safeIdx + 1}]
+                                  </div>
+                                  <p className="leading-relaxed font-medium">{activeCit.statement}</p>
+                                </div>
+                                <div className="rounded-lg border-l-4 border-l-primary border bg-amber-50/50 dark:bg-amber-950/20 p-3 text-xs space-y-1.5">
+                                  <div className="font-mono text-[11px] font-semibold text-primary">
+                                    Nguồn gốc: {activeCit.source_location || `${activeCit.source_file}#chunk-${activeCit.chunk_index ?? 0}`}
+                                  </div>
+                                  <p className="leading-relaxed">
+                                    <mark className="rounded bg-amber-200/80 dark:bg-amber-800/60 px-1 py-0.5 text-foreground">
+                                      "{activeCit.quote}"
+                                    </mark>
+                                  </p>
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </div>
                       )}
                     </div>
@@ -1004,6 +1042,19 @@ export default function App() {
                       }
                     >
                       Tải Slide (.pptx)
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        downloadBinary(
+                          "/api/v1/studio/export-jira-csv",
+                          { project_key: "FPT", topic: studioTopic, top_k: 5 },
+                          "verified_jira_tasks.csv"
+                        )
+                      }
+                    >
+                      Tải Jira CSV (.csv)
                     </Button>
                     <Button
                       variant="outline"

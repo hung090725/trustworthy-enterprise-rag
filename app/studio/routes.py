@@ -1,6 +1,7 @@
 """FastAPI router for Verified Document Studio (DOCX reports, XLSX diff tables, Training Quizzes)."""
 
-from io import BytesIO
+import csv
+from io import BytesIO, StringIO
 from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -199,4 +200,64 @@ def generate_verified_slides(
         content=pptx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
         headers={"Content-Disposition": 'attachment; filename="verified_presentation.pptx"'},
+    )
+
+
+class StudioJiraCsvRequest(BaseModel):
+    project_key: str = Field(default="ENT", min_length=2, max_length=20)
+    topic: str = Field(..., min_length=2, max_length=500)
+    top_k: int = Field(default=5, ge=1, le=20)
+
+
+@router.post("/export-jira-csv", summary="Export citation-grounded engineering/compliance tasks to Jira import CSV")
+def export_verified_jira_csv(
+    payload: StudioJiraCsvRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+    corpus: tuple[EvidenceCandidate, ...] = Depends(get_corpus),
+) -> Response:
+    hits = retrieve_authorized_hybrid(
+        user=user,
+        query=payload.topic,
+        candidates=corpus,
+        query_embedding=None,
+        top_k=payload.top_k,
+        min_lexical_score=0.05,
+        min_vector_score=0.0,
+    )
+    buf = StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["Project Key", "Summary", "Issue Type", "Priority", "Description", "Labels", "Source Citation"])
+    if not hits:
+        writer.writerow(
+            [
+                payload.project_key.upper(),
+                f"[Review] Không đủ tài liệu cho chủ đề: {payload.topic}",
+                "Task",
+                "Medium",
+                f"Không tìm thấy bằng chứng trong phạm vi quyền {user.tenant_id}/{user.role}.",
+                "rag-knowledge-gap",
+                "N/A",
+            ]
+        )
+    else:
+        for idx, h in enumerate(hits, start=1):
+            snippet = " ".join(h.candidate.content.split())
+            citation = f"{h.candidate.source_file}#chunk-{h.candidate.chunk_index} (chars {h.candidate.start_position}-{h.candidate.end_position})"
+            writer.writerow(
+                [
+                    payload.project_key.upper(),
+                    f"[{payload.topic[:40]}] Kiểm chứng & triển khai mục #{idx} ({h.candidate.source_file})",
+                    "Task",
+                    "High" if idx == 1 else "Medium",
+                    f"Yêu cầu trích xuất từ tài liệu được cấp quyền:\n{snippet[:450]}\n\nNguồn xác minh: {citation}",
+                    "trustworthy-rag,verified-citation",
+                    citation,
+                ]
+            )
+    # UTF-8 with BOM so Jira & Excel display Vietnamese/Japanese characters cleanly
+    csv_bytes = ("\ufeff" + buf.getvalue()).encode("utf-8")
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="verified_jira_tasks.csv"'},
     )

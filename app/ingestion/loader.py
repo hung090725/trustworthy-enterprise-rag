@@ -232,15 +232,71 @@ def extract_text_from_bytes(
     elif ext == ".xlsx":
         wb = None
         try:
-            wb = load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
+            wb = load_workbook(io.BytesIO(raw_bytes), data_only=True)
             sheet_parts: list[str] = []
             for sheet_name in wb.sheetnames:
                 ws = wb[sheet_name]
+                # Expand merged cell values so multi-row/multi-col Japanese/Enterprise Excel Specs never lose headers
+                merged_lookup: dict[tuple[int, int], str] = {}
+                for m_range in ws.merged_cells.ranges:
+                    top_val = ws.cell(row=m_range.min_row, column=m_range.min_col).value
+                    if top_val is None or not str(top_val).strip():
+                        continue
+                    val_str = str(top_val).strip()
+                    for r_idx in range(m_range.min_row, m_range.max_row + 1):
+                        for c_idx in range(m_range.min_col, m_range.max_col + 1):
+                            merged_lookup[(r_idx, c_idx)] = val_str
+
                 rows_txt: list[str] = []
-                for row in ws.iter_rows(values_only=True):
-                    cells = [str(cell).strip() for cell in row if cell is not None and str(cell).strip()]
-                    if cells:
-                        rows_txt.append(" | ".join(cells))
+                max_cols = 0
+                raw_rows: list[list[str]] = []
+                for r_idx in range(1, (ws.max_row or 0) + 1):
+                    row_vals: list[str] = []
+                    has_value = False
+                    for c_idx in range(1, (ws.max_column or 0) + 1):
+                        cell_val = ws.cell(row=r_idx, column=c_idx).value
+                        txt = str(cell_val).strip() if cell_val is not None else merged_lookup.get((r_idx, c_idx), "")
+                        if txt:
+                            has_value = True
+                        row_vals.append(txt.replace("\n", " ").replace("|", "/"))
+                    if has_value:
+                        # Trim trailing empty cells per row
+                        while row_vals and not row_vals[-1]:
+                            row_vals.pop()
+                        max_cols = max(max_cols, len(row_vals))
+                        raw_rows.append(row_vals)
+
+                if raw_rows:
+                    for idx_r, r_vals in enumerate(raw_rows):
+                        padded = r_vals + [""] * (max_cols - len(r_vals))
+                        rows_txt.append("| " + " | ".join(padded) + " |")
+                        if idx_r == 0 and max_cols > 0:
+                            rows_txt.append("| " + " | ".join(["---"] * max_cols) + " |")
+
+                # Extract embedded screenshots / diagrams inside Excel Spec sheets (common in JP/FPT projects)
+                embedded_imgs = list(getattr(ws, "_images", []) or [])
+                for img_idx, img_obj in enumerate(embedded_imgs, start=1):
+                    img_note = f"[EMBEDDED_IMAGE sheet={sheet_name} index={img_idx}]"
+                    if enable_ocr or ocr_fn is not None:
+                        try:
+                            img_bytes = img_obj._data() if callable(getattr(img_obj, "_data", None)) else b""
+                            if img_bytes:
+                                if ocr_fn is not None:
+                                    img_text = ocr_fn(img_bytes, f"{filename}#{sheet_name}#img{img_idx}.png").strip()
+                                else:
+                                    from app.ingestion.ocr import extract_pdf_text_via_gemini_ocr
+
+                                    img_text = extract_pdf_text_via_gemini_ocr(
+                                        img_bytes,
+                                        f"{filename}#{sheet_name}#img{img_idx}.png",
+                                        mime_type="image/png",
+                                    ).strip()
+                                if img_text:
+                                    img_note = f"{img_note}\n{img_text}"
+                        except Exception:
+                            pass
+                    rows_txt.append(img_note)
+
                 if rows_txt:
                     sheet_parts.append(f"## Sheet: {sheet_name}\n" + "\n".join(rows_txt))
         except Exception as exc:

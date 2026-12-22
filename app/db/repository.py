@@ -355,7 +355,12 @@ class DocumentRepository:
 
         self._bind_rls_if_postgres(tid)
         self._configure_hnsw_rls_session()
-        sql = text(build_pgvector_hybrid_sql())
+        sql = text(
+            build_pgvector_hybrid_sql(
+                use_halfvec=settings.pgvector_use_halfvec,
+                embedding_dim=settings.embedding_dimension,
+            )
+        )
         vec_literal = "[" + ",".join(str(float(x)) for x in query_embedding) + "]"
         rows = (
             self.session.execute(

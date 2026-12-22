@@ -326,3 +326,51 @@ def test_verified_pptx_slide_deck_endpoint_generates_valid_ooxml_archive():
         assert "ppt/presentation.xml" in names
         assert "ppt/slides/slide1.xml" in names
         assert "ppt/slides/slide2.xml" in names
+
+
+def test_excel_spec_merged_cells_and_japanese_cjk_retrieval():
+    import io
+    from openpyxl import Workbook
+    from app.retrieval.hybrid import lexical_overlap_score
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "画面仕様書"
+    ws.append(["Module", "Screen ID", "Specification"])
+    ws.append(["認証モジュール", "SCR-001", "ログイン画面: パスワードは12文字以上"])
+    ws.append([None, "SCR-002", "MFA認証画面: TOTP 6桁コード必須"])
+    ws.merge_cells("A2:A3")
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    extracted = extract_text_from_bytes(buf.getvalue(), ".xlsx", "jp_spec.xlsx")
+
+    # Merged value '認証モジュール' must be forward-filled into SCR-002 row as clean Markdown table
+    assert "## Sheet: 画面仕様書" in extracted
+    assert "| 認証モジュール | SCR-002 | MFA認証画面: TOTP 6桁コード必須 |" in extracted
+    # Japanese CJK bigram tokenizer must match without whitespace
+    assert lexical_overlap_score("ログイン画面 パスワード", extracted) >= 0.5
+
+
+def test_pgvector_halfvec_sql_generation():
+    from app.retrieval.hybrid import build_pgvector_hybrid_sql
+
+    sql_half = build_pgvector_hybrid_sql(use_halfvec=True, embedding_dim=768)
+    assert "CAST(dc.embedding AS halfvec(768))" in sql_half
+    assert "CAST(:query_embedding AS halfvec(768))" in sql_half
+
+
+def test_verified_jira_csv_export_endpoint():
+    from fastapi.testclient import TestClient
+    from main import app
+
+    client = TestClient(app)
+    resp = client.post(
+        "/api/v1/studio/export-jira-csv",
+        json={"project_key": "FPT", "topic": "nghỉ phép", "top_k": 3},
+    )
+    assert resp.status_code == 200
+    assert "text/csv" in resp.headers["content-type"]
+    text = resp.content.decode("utf-8-sig")
+    assert "Project Key,Summary,Issue Type,Priority,Description,Labels,Source Citation" in text
+    assert "FPT," in text

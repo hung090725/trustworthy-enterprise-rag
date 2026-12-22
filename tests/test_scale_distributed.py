@@ -205,3 +205,44 @@ def test_rag_ask_sse_stream_emits_status_result_and_done():
         assert "event: done" in body
     finally:
         app.dependency_overrides.clear()
+
+
+def test_embedding_batching_bounds_batch_size():
+    from app.ai.batching import embed_texts_in_batches
+
+    batches_seen = []
+
+    class _BatchEmbedder:
+        def embed(self, texts):
+            batches_seen.append(list(texts))
+            return [[0.5, 0.5] for _ in texts]
+
+    vecs = embed_texts_in_batches(_BatchEmbedder(), ["a", "b", "c", "d", "e"], batch_size=2)
+    assert len(vecs) == 5
+    assert [len(b) for b in batches_seen] == [2, 2, 1]
+
+
+def test_tenant_cache_version_bump_invalidates_keys():
+    cache = TenantScopedAnswerCache()
+    v1 = cache.get_tenant_version("tenant-x")
+    k1 = cache.build_key(
+        tenant_id="tenant-x",
+        role="employee",
+        department="hr",
+        use_db=False,
+        top_k=3,
+        question="Chính sách nghỉ phép",
+        tenant_version=v1,
+    )
+    v2 = cache.bump_tenant_version("tenant-x")
+    k2 = cache.build_key(
+        tenant_id="tenant-x",
+        role="employee",
+        department="hr",
+        use_db=False,
+        top_k=3,
+        question="Chính sách nghỉ phép",
+        tenant_version=v2,
+    )
+    assert v2 > v1
+    assert k1 != k2

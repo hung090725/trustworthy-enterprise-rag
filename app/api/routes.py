@@ -213,6 +213,7 @@ def delete_document_endpoint(
     from app.rag.cache import rag_answer_cache
 
     rag_answer_cache.invalidate_all()
+    rag_answer_cache.bump_tenant_version(user.tenant_id)
     return {"status": "deleted", "document_id": str(parsed_id)}
 
 

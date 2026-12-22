@@ -94,7 +94,36 @@ class TenantScopedAnswerCache:
         self.max_entries = max(1, max_entries)
         self.ttl_seconds = max(1, ttl_seconds)
         self._store: OrderedDict[str, _CacheEntry] = OrderedDict()
+        self._tenant_versions: dict[str, int] = {}
         self._lock = threading.Lock()
+
+    def get_tenant_version(self, tenant_id: str) -> int:
+        """Return current cache epoch for tenant_id (from Valkey/Redis if configured)."""
+        if settings.redis_url:
+            try:
+                from app.core.distributed_store import get_distributed_store
+
+                raw = get_distributed_store().get(f"rag_cache:tver:{tenant_id}")
+                if raw is not None:
+                    return int(raw)
+            except Exception:
+                pass
+        with self._lock:
+            return self._tenant_versions.get(tenant_id, 1)
+
+    def bump_tenant_version(self, tenant_id: str) -> int:
+        """Invalidate all cached answers for a tenant across all API replicas in O(1)."""
+        with self._lock:
+            new_ver = self._tenant_versions.get(tenant_id, 1) + 1
+            self._tenant_versions[tenant_id] = new_ver
+        if settings.redis_url:
+            try:
+                from app.core.distributed_store import get_distributed_store
+
+                return get_distributed_store().incr_with_ttl(f"rag_cache:tver:{tenant_id}", 86400 * 30)
+            except Exception:
+                pass
+        return new_ver
 
     @staticmethod
     def build_key(
@@ -106,10 +135,11 @@ class TenantScopedAnswerCache:
         top_k: int,
         question: str,
         llm_key: str = "",
+        tenant_version: int = 1,
     ) -> str:
         norm_q = " ".join(unicodedata.normalize("NFC", question).strip().lower().split())
         norm_q = _PUNCT_RE.sub("", norm_q).strip()
-        raw = f"{tenant_id}|{role}|{department or ''}|db={use_db}|k={top_k}|{llm_key}|{norm_q}"
+        raw = f"{tenant_id}|v={tenant_version}|{role}|{department or ''}|db={use_db}|k={top_k}|{llm_key}|{norm_q}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     def get(self, key: str) -> tuple[EvidenceFirstResult, list[RetrievedEvidence], str] | None:
@@ -167,6 +197,8 @@ class TenantScopedAnswerCache:
     def invalidate_all(self) -> None:
         with self._lock:
             self._store.clear()
+            for tid in list(self._tenant_versions):
+                self._tenant_versions[tid] += 1
 
 
 rag_answer_cache = TenantScopedAnswerCache()

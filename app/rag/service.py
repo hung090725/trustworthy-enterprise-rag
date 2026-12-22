@@ -256,14 +256,16 @@ def ask_question(
 
     cache_key = ""
     if use_cache:
+        scope_tenant = tenant_slug if user.tenant_id == DEMO_TENANT_ID else user.tenant_id
         cache_key = rag_answer_cache.build_key(
-            tenant_id=tenant_slug if user.tenant_id == DEMO_TENANT_ID else user.tenant_id,
+            tenant_id=scope_tenant,
             role=user.role,
             department=user.department,
             use_db=use_db,
             top_k=top_k,
             question=question,
             llm_key=getattr(llm, "llm_model", type(llm).__name__),
+            tenant_version=rag_answer_cache.get_tenant_version(scope_tenant),
         )
         cached = rag_answer_cache.get(cache_key)
         if cached is not None:

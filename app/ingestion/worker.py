@@ -12,6 +12,7 @@ import uuid
 
 from sqlalchemy import select
 
+from app.ai.batching import embed_texts_in_batches
 from app.ai.factory import create_embedding_provider
 from app.core.config import settings
 from app.db.models import Tenant
@@ -62,7 +63,7 @@ def process_distributed_task(
 
     created_doc_id: str | None = None
     if persist_to_db and settings.database_url:
-        vecs = create_embedding_provider().embed([c.content for c in res.chunks])
+        vecs = embed_texts_in_batches(create_embedding_provider(), [c.content for c in res.chunks])
         SessionLocal = get_session_factory()
         with SessionLocal() as session:
             t_row = session.execute(select(Tenant).where(Tenant.slug == tenant_slug)).scalar_one_or_none()

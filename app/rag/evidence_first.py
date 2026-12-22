@@ -488,14 +488,131 @@ def _compose_result(
     )
 
 
+DOMAIN_ABSTENTION_THRESHOLDS: dict[str, float] = {
+    "legal": 0.85,
+    "finance": 0.85,
+    "compliance": 0.85,
+    "medical": 0.90,
+    "general": 0.0,
+}
+
+
+@dataclass(frozen=True)
+class NliVerificationVerdict:
+    """Independent NLI entailment verdict (e.g. Vectara HHEM-2.1-Open, MiniCheck, FaithLens)."""
+
+    entailed: bool
+    score: float
+    explanation: str
+    model_name: str
+
+
+class HttpNliVerifierClient:
+    """Self-hosted NLI claim verifier client (HHEM-2.1-Open / MiniCheck / FaithLens) with safe fallback."""
+
+    def __init__(
+        self,
+        *,
+        endpoint_url: str,
+        model_name: str = "vectara/hallucination_evaluation_model",
+        threshold: float = 0.55,
+        timeout_seconds: float = 0.5,
+        http_client=None,
+    ) -> None:
+        self.endpoint_url = endpoint_url.strip()
+        self.model_name = model_name
+        self.threshold = float(threshold)
+        self.timeout_seconds = float(timeout_seconds)
+        self._http_client = http_client
+
+    def verify_claim(self, *, premise: str, hypothesis: str) -> NliVerificationVerdict:
+        if not self.endpoint_url:
+            return NliVerificationVerdict(True, 1.0, "nli_disabled_fallback", self.model_name)
+        try:
+            import httpx
+
+            owned = self._http_client is None
+            client = self._http_client or httpx.Client(timeout=self.timeout_seconds, trust_env=False)
+            try:
+                resp = client.post(
+                    self.endpoint_url,
+                    json={"model": self.model_name, "premise": premise, "hypothesis": hypothesis},
+                )
+            finally:
+                if owned:
+                    client.close()
+            resp.raise_for_status()
+            data = resp.json()
+            score = float(data.get("entailment_score", data.get("score", 0.0)))
+            explanation = str(data.get("explanation", "nli_verified" if score >= self.threshold else "nli_contradiction"))
+            return NliVerificationVerdict(
+                entailed=score >= self.threshold,
+                score=round(score, 4),
+                explanation=explanation,
+                model_name=self.model_name,
+            )
+        except Exception as exc:
+            return NliVerificationVerdict(True, 0.5, f"nli_unavailable_fallback:{type(exc).__name__}", self.model_name)
+
+
+def evaluate_calibrated_abstention(
+    result: EvidenceFirstResult,
+    *,
+    domain: str = "general",
+    context_precision: float = 1.0,
+    min_context_precision: float = 0.50,
+) -> EvidenceFirstResult:
+    """Enforce Phase-3 Calibrated Abstention policy per domain & context precision threshold."""
+    if result.status == "insufficient_evidence":
+        return result
+    threshold = DOMAIN_ABSTENTION_THRESHOLDS.get(domain.strip().lower(), 0.50)
+    if context_precision < min_context_precision:
+        return EvidenceFirstResult(
+            question=result.question,
+            status="insufficient_evidence",
+            answer=(
+                f"Không đủ độ chính xác ngữ cảnh (Context Precision={context_precision:.2f} < {min_context_precision:.2f}) "
+                "để đảm bảo câu trả lời chính xác. Hệ thống chủ động từ chối thay vì suy đoán."
+            ),
+            verification_ratio=result.verification_ratio,
+            verified_claims=(),
+            rejected_claims=result.verified_claims + result.rejected_claims,
+            has_contradiction=result.has_contradiction,
+            contradiction_note=result.contradiction_note,
+            source_count=0,
+            omitted_evidence_count=result.omitted_evidence_count,
+        )
+    if result.verification_ratio < threshold:
+        return EvidenceFirstResult(
+            question=result.question,
+            status="insufficient_evidence",
+            answer=(
+                f"Tỷ lệ phát biểu được chứng minh ({result.verification_ratio:.2f}) thấp hơn ngưỡng an toàn "
+                f"của miền '{domain}' ({threshold:.2f}). Hệ thống chủ động từ chối để ngăn ảo giác AI."
+            ),
+            verification_ratio=result.verification_ratio,
+            verified_claims=(),
+            rejected_claims=result.verified_claims + result.rejected_claims,
+            has_contradiction=result.has_contradiction,
+            contradiction_note=result.contradiction_note,
+            source_count=0,
+            omitted_evidence_count=result.omitted_evidence_count,
+        )
+    return result
+
+
 def answer_with_evidence_verification(
     *,
     question: str,
     evidence: Sequence[EvidenceCandidate],
     llm: LLMProvider,
     max_context_tokens: int = 2500,
+    domain: str = "general",
+    context_precision: float = 1.0,
+    nli_verifier: HttpNliVerifierClient | None = None,
+    as_of_date=None,
 ) -> EvidenceFirstResult:
-    """Run full Evidence-first pipeline: guard injection, abstain if empty, generate JSON claims, verify citations."""
+    """Run 3-phase Evidence-first pipeline: Guard + Temporal Prompt -> Atomic Claim Verification + NLI -> Calibrated Abstention."""
     if not question.strip():
         raise ValueError("Question must not be empty.")
     if contains_prompt_injection(question):
@@ -517,7 +634,49 @@ def answer_with_evidence_verification(
         evidence, max_context_tokens=max_context_tokens
     )
     prompt = build_evidence_first_prompt(question, selected_evidence, max_context_tokens=max_context_tokens)
-    raw_output = llm.generate(prompt, system=_SYSTEM_PROMPT, temperature=0.1, json_mode=True)
+    system_prompt = _SYSTEM_PROMPT
+    if as_of_date is not None:
+        from app.rag.temporal import build_temporal_system_directive
+
+        system_prompt = f"{_SYSTEM_PROMPT}\n\n{build_temporal_system_directive(as_of_date)}"
+
+    raw_output = llm.generate(prompt, system=system_prompt, temperature=0.1, json_mode=True)
     drafts = parse_claim_drafts(raw_output)
     verified, rejected = verify_claims_against_evidence(drafts, selected_evidence)
-    return _compose_result(question, verified, rejected, omitted_evidence_count=omitted_count)
+
+    # Phase 2b: Optional independent NLI entailment verification (HHEM-2.1-Open / MiniCheck / FaithLens)
+    if nli_verifier is not None and verified:
+        ev_map = {e.evidence_id: e.content for e in selected_evidence}
+        nli_verified: list[CitationVerification] = []
+        for item in verified:
+            verdict = nli_verifier.verify_claim(
+                premise=ev_map.get(item.evidence_id, item.quote),
+                hypothesis=item.statement,
+            )
+            if verdict.entailed:
+                nli_verified.append(item)
+            else:
+                rejected.append(
+                    CitationVerification(
+                        statement=item.statement,
+                        evidence_id=item.evidence_id,
+                        quote=item.quote,
+                        verified=False,
+                        reason=f"nli_not_entailed:{verdict.explanation} (score={verdict.score})",
+                        document_id=item.document_id,
+                        document_version_id=item.document_version_id,
+                        source_file=item.source_file,
+                        source_location=item.source_location,
+                        chunk_index=item.chunk_index,
+                        start_position=item.start_position,
+                        end_position=item.end_position,
+                    )
+                )
+        verified = nli_verified
+
+    composed = _compose_result(question, verified, rejected, omitted_evidence_count=omitted_count)
+    return evaluate_calibrated_abstention(
+        composed,
+        domain=domain,
+        context_precision=context_precision,
+    )

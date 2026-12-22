@@ -49,8 +49,12 @@ _POLARITY_PAIRS: tuple[tuple[str, str], ...] = (
 
 
 def contains_prompt_injection(text: str) -> bool:
-    """Detect common direct or indirect prompt-injection patterns."""
-    return any(pattern.search(text) for pattern in _PROMPT_INJECTION_PATTERNS)
+    """Detect direct, indirect, Base64-encoded, or zero-width obfuscated prompt-injection attacks."""
+    if any(pattern.search(text) for pattern in _PROMPT_INJECTION_PATTERNS):
+        return True
+    from app.rag.guardrails import assess_prompt_injection
+
+    return assess_prompt_injection(text).blocked
 
 
 def sanitize_untrusted_evidence(text: str) -> str:

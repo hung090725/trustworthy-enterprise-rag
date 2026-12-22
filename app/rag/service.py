@@ -14,6 +14,7 @@ from app.evaluation.knowledge_gaps import knowledge_gap_queue
 from app.ai.embedding_service import estimate_token_count
 from app.ai.factory import create_embedding_provider, create_llm_provider
 from app.ai.ollama_client import AIProviderError, EmbeddingProvider, LLMProvider
+from app.core.audit_chain import tamper_evident_audit_chain
 from app.core.config import settings
 from app.core.exceptions import AuthorizationError, LLMOutputError, LLMUnavailableError
 from app.core.metrics import metrics_collector
@@ -390,6 +391,13 @@ def ask_question(
             question=question,
             source_signal="insufficient_evidence",
         )
+    tamper_evident_audit_chain.append(
+        tenant_id=scope_tenant,
+        actor_id=user.user_id,
+        action="rag_ask",
+        outcome="allow" if result.status != "insufficient_evidence" else "abstain",
+        details={"status": result.status, "source_count": result.source_count},
+    )
     if use_cache and cache_key and result.status in {"verified", "partially_verified"}:
         rag_answer_cache.set(cache_key, result=result, hits=hits, data_source=data_source)
     return result, hits, data_source

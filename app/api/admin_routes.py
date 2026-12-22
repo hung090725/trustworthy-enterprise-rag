@@ -877,3 +877,54 @@ def get_shadow_experiment_report(
         return shadow_ab_manager.report(experiment_id)
     except KeyError as exc:
         raise DocumentReadError(str(exc)) from exc
+
+
+@router.post("/security/red-team", summary="Run Automated Red Teaming probes across Guardrails, RBAC, and Citations")
+def run_red_team_endpoint(
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    from app.evaluation.red_team import run_automated_red_team
+
+    _require_admin_if_auth_enabled(user, {"admin", "org_admin", "super_admin", "auditor"})
+    return run_automated_red_team()
+
+
+@router.get("/security/audit-chain/verify", summary="Verify cryptographic hash-chain integrity of tenant audit logs")
+def verify_audit_chain_endpoint(
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    from app.core.audit_chain import tamper_evident_audit_chain
+
+    _require_admin_if_auth_enabled(user, {"admin", "org_admin", "super_admin", "auditor"})
+    return tamper_evident_audit_chain.verify_chain(user.tenant_id)
+
+
+@router.get("/security/compliance-export", summary="Export ISO/IEC 27001 & ISO/IEC 42001 compliance evidence bundle")
+def export_iso_compliance_endpoint(
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    from app.core.audit_chain import tamper_evident_audit_chain
+
+    _require_admin_if_auth_enabled(user, {"admin", "org_admin", "super_admin", "auditor"})
+    return tamper_evident_audit_chain.export_iso_compliance_bundle(user.tenant_id)
+
+
+class ByokKeyRequest(BaseModel):
+    kek_secret: str = Field(..., min_length=16, max_length=256)
+    key_version: int = Field(default=1, ge=1, le=1000)
+
+
+@router.post("/security/byok", summary="Configure tenant-owned BYOK Key Encryption Key (KEK) for Envelope Encryption")
+def configure_byok_kek_endpoint(
+    payload: ByokKeyRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    from app.core.encryption import tenant_key_manager
+
+    _require_admin_if_auth_enabled(user, {"admin", "org_admin", "super_admin"})
+    tenant_key_manager.set_tenant_kek(user.tenant_id, payload.kek_secret, key_version=payload.key_version)
+    return {
+        "status": "configured",
+        "tenant_id": user.tenant_id,
+        "key_version": payload.key_version,
+    }

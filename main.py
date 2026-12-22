@@ -17,6 +17,8 @@ from app.api.admin_routes import router as admin_router
 from app.api.auth_routes import router as auth_router
 from app.api.routes import router as ingestion_router
 from app.api.schemas import ErrorResponse, HealthResponse
+from app.channels.routes import router as channels_router
+from app.connectors.routes import router as connectors_router
 from app.core.config import settings
 from app.core.exceptions import DocumentIngestionError
 from app.core.metrics import metrics_collector
@@ -65,7 +67,7 @@ def create_app() -> FastAPI:
             allow_origins=allowed_origins,
             allow_credentials=False,
             allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-            allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+            allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-API-Key"],
         )
 
     @application.middleware("http")
@@ -223,6 +225,8 @@ def create_app() -> FastAPI:
     application.include_router(admin_router)
     application.include_router(ingestion_router)
     application.include_router(rag_router)
+    application.include_router(connectors_router)
+    application.include_router(channels_router)
     return application
 
 

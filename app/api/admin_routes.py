@@ -647,3 +647,68 @@ def purge_expired_data(
             "retention_days": retention_days,
             "purged": {"soft_deleted_documents": purged_docs, "expired_sessions": purged_sessions},
         }
+
+
+class ApiKeyCreateRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=100)
+    role: str = Field(default="viewer")
+    department: str | None = None
+    monthly_budget_usd: float = Field(default=10.0, ge=0.0, le=100000.0)
+    daily_request_limit: int = Field(default=1000, ge=1, le=1000000)
+
+
+@router.post("/api-keys", summary="Issue a tenant-scoped API key with cost & request quotas")
+def issue_tenant_api_key(
+    payload: ApiKeyCreateRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    from dataclasses import asdict
+    from app.core.tenant_api_keys import tenant_api_key_manager
+
+    _require_admin_if_auth_enabled(user, {"admin", "org_admin", "super_admin"})
+    rec, raw_key = tenant_api_key_manager.issue_key(
+        tenant_id=user.tenant_id,
+        name=payload.name,
+        role=payload.role,
+        department=payload.department,
+        monthly_budget_usd=payload.monthly_budget_usd,
+        daily_request_limit=payload.daily_request_limit,
+    )
+    data = asdict(rec)
+    data.pop("key_hash", None)
+    data["api_key"] = raw_key
+    return data
+
+
+@router.get("/api-keys", summary="List tenant-scoped API keys (hashes redacted)")
+def list_tenant_api_keys(
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    from dataclasses import asdict
+    from app.core.tenant_api_keys import tenant_api_key_manager
+
+    _require_admin_if_auth_enabled(user, {"admin", "org_admin", "super_admin"})
+    keys = []
+    for rec in tenant_api_key_manager.list_keys(user.tenant_id):
+        d = asdict(rec)
+        d.pop("key_hash", None)
+        keys.append(d)
+    return {"tenant_id": user.tenant_id, "items": keys}
+
+
+@router.delete("/api-keys/{key_id}", summary="Revoke a tenant-scoped API key")
+def revoke_tenant_api_key(
+    key_id: str,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    from dataclasses import asdict
+    from app.core.tenant_api_keys import tenant_api_key_manager
+
+    _require_admin_if_auth_enabled(user, {"admin", "org_admin", "super_admin"})
+    try:
+        rec = tenant_api_key_manager.revoke_key(tenant_id=user.tenant_id, key_id=key_id)
+    except KeyError as exc:
+        raise DocumentReadError(str(exc)) from exc
+    d = asdict(rec)
+    d.pop("key_hash", None)
+    return d

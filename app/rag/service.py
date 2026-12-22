@@ -18,6 +18,7 @@ from app.core.exceptions import AuthorizationError, LLMOutputError, LLMUnavailab
 from app.core.metrics import metrics_collector
 from app.core.resilience import CircuitOpenError, embedding_circuit_breaker, llm_circuit_breaker
 from app.core.security import VALID_ROLES, AuthenticatedUser, get_optional_user, require_auth
+from app.core.tenant_api_keys import tenant_api_key_manager
 from app.db.models import Tenant
 from app.db.repository import DocumentRepository
 from app.db.session import get_read_session_factory, get_session_factory
@@ -90,11 +91,15 @@ def get_embedder() -> EmbeddingProvider:
 
 def resolve_request_user(
     authorization: str | None = Header(default=None, alias="Authorization"),
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
     demo_tenant: str | None = Header(default=None, alias="X-Demo-Tenant"),
     demo_role: str | None = Header(default=None, alias="X-Demo-Role"),
     demo_department: str | None = Header(default=None, alias="X-Demo-Department"),
 ) -> AuthenticatedUser:
-    """Require a JWT when AUTH_ENABLED=true; allow demo RBAC headers only in non-production local mode."""
+    """Authenticate via X-API-Key (RAG-as-a-Service), JWT Bearer, or non-production demo headers."""
+    if x_api_key and x_api_key.strip():
+        api_user, _rec = tenant_api_key_manager.authenticate_and_consume(x_api_key)
+        return api_user
     if settings.auth_enabled:
         return require_auth(authorization)
     user = get_optional_user(authorization)
@@ -364,6 +369,11 @@ def ask_question(
         llm_output_tokens=out_tokens,
         estimated_cost_usd=cost_est.estimated_total_cost_usd,
     )
+    if user.user_id.startswith("apikey:"):
+        tenant_api_key_manager.record_spend(
+            user.user_id.split(":", 1)[1],
+            cost_est.estimated_total_cost_usd,
+        )
     if use_cache and cache_key and result.status in {"verified", "partially_verified"}:
         rag_answer_cache.set(cache_key, result=result, hits=hits, data_source=data_source)
     return result, hits, data_source

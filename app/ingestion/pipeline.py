@@ -1,6 +1,8 @@
-"""Orchestration pipeline combining document loading, cleaning, and chunking."""
+"""Orchestration pipeline combining Zero-Trust scanning, 3-Tier Document-Type Routing, cleaning, and chunking."""
 
-from dataclasses import dataclass
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from app.core.config import settings
@@ -13,7 +15,19 @@ from app.ingestion.chunker import (
     validate_chunk_config,
 )
 from app.ingestion.cleaner import clean_text
+from app.ingestion.incremental import provenance_ledger, sha256_bytes
 from app.ingestion.loader import DocumentLoaderFactory, load_document
+from app.ingestion.ocr import (
+    DocumentRouteDecision,
+    enforce_ospo_ocr_license,
+    select_document_parser_tier,
+)
+from app.ingestion.security_scan import (
+    detect_hidden_text_prompt_injection,
+    sanitize_filename,
+    scan_bytes_with_clamd,
+    verify_file_signature,
+)
 
 
 @dataclass(frozen=True)
@@ -27,6 +41,69 @@ class IngestionResult:
     chunk_size: int
     chunk_overlap: int
     chunks: list[TextChunk] | list[StructuredChunk]
+
+
+def route_and_validate_document_bytes(
+    *,
+    raw_bytes: bytes,
+    filename: str,
+    extension: str,
+    tenant_id: str,
+    writer_identity: str,
+    acl_snapshot: dict[str, object],
+    has_text_layer: bool = True,
+    has_merged_cells_or_shapes: bool = False,
+    require_clamav: bool = False,
+    clamd_host: str = "127.0.0.1",
+    clamd_port: int = 3310,
+) -> dict[str, object]:
+    """Run Zero-Trust pre-ingestion gates + OSPO-verified 3-Tier parser routing + AISVS provenance."""
+    safe_name = sanitize_filename(filename)
+    verify_file_signature(raw_bytes, extension, safe_name)
+    clam_status = (
+        scan_bytes_with_clamd(
+            raw_bytes,
+            safe_name,
+            host=clamd_host,
+            port=clamd_port,
+            require_clamav=True,
+        )
+        if require_clamav
+        else {"scanned": False, "status": "optional_disabled"}
+    )
+
+    hidden_signals: list[str] = []
+    if extension.lower() in {".html", ".htm", ".md", ".txt"}:
+        hidden_signals = detect_hidden_text_prompt_injection(raw_bytes.decode("utf-8", errors="ignore"))
+
+    route: DocumentRouteDecision = select_document_parser_tier(
+        filename=safe_name,
+        extension=extension,
+        has_text_layer=has_text_layer,
+        has_merged_cells_or_shapes=has_merged_cells_or_shapes,
+    )
+    policy = enforce_ospo_ocr_license(route.engine_id)
+    doc_sha256 = sha256_bytes(raw_bytes)
+    prov = provenance_ledger.append(
+        tenant_id=tenant_id,
+        source_object_id=safe_name,
+        document_sha256=doc_sha256,
+        chunk_contents=(),
+        writer_identity=writer_identity,
+        acl_snapshot=acl_snapshot,
+        embedding_model_version=settings.gemini_embedding_model,
+        chunk_strategy="structure_aware_parent_child",
+        parser_tier=f"tier_{route.tier}:{policy.engine_id}",
+    )
+    return {
+        "filename": safe_name,
+        "document_sha256": doc_sha256,
+        "clamav": clam_status,
+        "hidden_text_signals": hidden_signals,
+        "route": asdict(route),
+        "ospo_license": policy.license_name,
+        "provenance_hash": prov.record_hash,
+    }
 
 
 class IngestionPipeline:

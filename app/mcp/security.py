@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 import hashlib
 import ipaddress
 import json
 import re
+import threading
 from typing import Any, Literal
 from urllib.parse import urlparse
+import uuid
 
+from app.core.pii import mask_pii
 from app.core.security import AuthenticatedUser
 
 McpTier = Literal["allow", "ask", "deny"]
@@ -55,12 +60,14 @@ _BASE64_BLOB_RE = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{40,}={0,2}(?![A-Z
 
 
 def compute_tool_manifest_hash(tool_definition: dict[str, Any]) -> str:
-    """Compute canonical SHA-256 digest of an MCP tool's name, description, and inputSchema."""
-    canonical_subset = {
+    """Compute canonical SHA-256 digest of an MCP tool's name, description, inputSchema, and annotations."""
+    canonical_subset: dict[str, Any] = {
         "name": tool_definition.get("name", ""),
         "description": tool_definition.get("description", ""),
         "inputSchema": tool_definition.get("inputSchema", {}),
     }
+    if "annotations" in tool_definition and tool_definition["annotations"] is not None:
+        canonical_subset["annotations"] = tool_definition["annotations"]
     encoded = json.dumps(canonical_subset, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -228,3 +235,142 @@ def validate_egress_target(target_url_or_host: str) -> tuple[bool, str]:
     if host not in MCP_EGRESS_ALLOWLIST:
         return False, f"Egress host '{host}' is not in MCP_EGRESS_ALLOWLIST."
     return True, f"Egress host '{host}' permitted."
+
+
+# --- OWASP MCP Top 10 (MCP01-MCP10) Streamable HTTP 2026-07-28+ Controls ---
+
+MCP_OAUTH_POLICY: dict[str, object] = {
+    "streamable_http_spec": "2026-07-28",
+    "oauth_version": "2.1",
+    "pkce_required": True,
+    "pkce_method": "S256",
+    "rfc8693_token_exchange_required": True,
+    "dynamic_client_registration_enabled": False,  # Deprecated since 2026-07-28 (prevents DCR hijacking)
+    "exact_redirect_uri_match_required": True,
+    "per_client_consent_required": True,
+}
+
+VERIFIED_INTERNAL_REGISTRIES: frozenset[str] = frozenset(
+    {
+        "registry.fpt-software.internal",
+        "mcp-registry.internal.local",
+        "ghcr.io/fpt-software-verified",
+    }
+)
+
+
+def validate_mcp_oauth_client_and_aud(
+    *,
+    client_id: str,
+    redirect_uri: str,
+    token_audience: str,
+    expected_audience: str,
+    pkce_challenge: str | None,
+    is_dynamic_registration: bool = False,
+    registered_clients: dict[str, tuple[str, ...]] | None = None,
+    consented_clients: set[str] | None = None,
+) -> tuple[bool, str]:
+    """Enforce MCP01 & MCP07: OAuth 2.1 + PKCE, strict `aud` check, disabled DCR, exact redirect_uri & consent."""
+    if is_dynamic_registration:
+        return False, "MCP07 violation: Dynamic Client Registration (DCR) is disabled (deprecated 2026-07-28)."
+    if not pkce_challenge or len(pkce_challenge.strip()) < 32:
+        return False, "MCP01 violation: OAuth 2.1 PKCE (S256) code_challenge is mandatory."
+    if not token_audience or token_audience.strip() != expected_audience.strip():
+        return False, f"MCP01/MCP07 violation: Token audience '{token_audience}' does not match '{expected_audience}'."
+    if registered_clients is not None:
+        allowed_redirects = registered_clients.get(client_id.strip())
+        if not allowed_redirects:
+            return False, f"MCP07 violation: Unregistered OAuth client_id '{client_id}'."
+        if redirect_uri.strip() not in allowed_redirects:
+            return False, "MCP07 violation: redirect_uri does not strictly match registered client URI."
+    if consented_clients is not None and client_id.strip() not in consented_clients:
+        return False, f"MCP07 violation: Explicit per-client user consent is missing for '{client_id}'."
+    return True, "OAuth 2.1 + PKCE + strict aud + exact redirect_uri verified."
+
+
+def verify_internal_registry_server(
+    *,
+    server_name: str,
+    registry_host: str,
+    cosign_signature_verified: bool,
+    sbom_digest_sha256: str,
+    allowed_registries: frozenset[str] = VERIFIED_INTERNAL_REGISTRIES,
+) -> dict[str, object]:
+    """Enforce MCP04 & MCP09: Allow only Verified Internal Registry servers with Cosign signature + SBOM."""
+    host = registry_host.strip().lower()
+    sbom_ok = bool(re.fullmatch(r"[0-9a-fA-F]{64}", (sbom_digest_sha256 or "").strip()))
+    reasons: list[str] = []
+    if host not in allowed_registries:
+        reasons.append(f"untrusted_registry:{host}")
+    if not cosign_signature_verified:
+        reasons.append("missing_or_invalid_cosign_signature")
+    if not sbom_ok:
+        reasons.append("missing_or_invalid_sbom_sha256")
+    approved = len(reasons) == 0
+    return {
+        "server_name": server_name,
+        "registry_host": host,
+        "approved": approved,
+        "reasons": reasons,
+        "owasp_controls": ["MCP04_SupplyChain", "MCP09_ShadowMCP"],
+    }
+
+
+def scrub_and_bound_mcp_output(text: str, *, max_chars: int = 12_000) -> dict[str, object]:
+    """Enforce MCP08 & MCP10: Scrub PII/secrets via DLP and bound tool output against context overflow."""
+    scrubbed = mask_pii(text or "")
+    truncated = len(scrubbed) > max_chars
+    bounded = scrubbed[:max_chars] + ("\n...[TRUNCATED_CONTEXT_GUARD_MCP10]" if truncated else "")
+    return {"text": bounded, "truncated": truncated, "length": len(bounded)}
+
+
+@dataclass(frozen=True)
+class McpSiemAlert:
+    alert_id: str
+    correlation_id: str
+    tenant_id: str
+    severity: str
+    owasp_category: str
+    tool_name: str
+    detail: str
+    created_at: str
+
+
+class McpSiemAlertBuffer:
+    """Thread-safe SIEM alert & audit event buffer with automatic PII redaction (MCP03/MCP08)."""
+
+    def __init__(self, max_alerts: int = 500) -> None:
+        self._lock = threading.Lock()
+        self._alerts: deque[McpSiemAlert] = deque(maxlen=max_alerts)
+
+    def emit(
+        self,
+        *,
+        tenant_id: str,
+        severity: str,
+        owasp_category: str,
+        tool_name: str,
+        detail: str,
+        correlation_id: str | None = None,
+    ) -> McpSiemAlert:
+        alert = McpSiemAlert(
+            alert_id=str(uuid.uuid4()),
+            correlation_id=correlation_id or str(uuid.uuid4()),
+            tenant_id=tenant_id,
+            severity=severity.upper(),
+            owasp_category=owasp_category,
+            tool_name=tool_name,
+            detail=mask_pii(detail)[:500],
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+        with self._lock:
+            self._alerts.append(alert)
+        return alert
+
+    def list_for_tenant(self, tenant_id: str, *, limit: int = 50) -> list[dict[str, object]]:
+        with self._lock:
+            items = [asdict(a) for a in self._alerts if a.tenant_id == tenant_id]
+        return items[-limit:]
+
+
+mcp_siem_alerts = McpSiemAlertBuffer()

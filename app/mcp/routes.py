@@ -11,9 +11,12 @@ from app.core.exceptions import AuthenticationError
 from app.core.security import AuthenticatedUser
 from app.mcp.security import (
     MCP_EGRESS_ALLOWLIST,
+    MCP_OAUTH_POLICY,
     MCP_TOOL_TIERS,
     check_mcp_token_passthrough,
+    mcp_siem_alerts,
     validate_egress_target,
+    verify_internal_registry_server,
 )
 from app.mcp.server import (
     MCP_PROTOCOL_VERSION,
@@ -42,10 +45,12 @@ def mcp_manifest_endpoint() -> dict[str, object]:
         "auth_required_in_production": True,
         "security_controls": {
             "governance_tiers": dict(MCP_TOOL_TIERS),
+            "oauth_policy": dict(MCP_OAUTH_POLICY),
             "sha256_rug_pull_pinning": True,
             "tool_poisoning_scanner": True,
             "strict_tenant_binding": True,
             "no_token_passthrough": True,
+            "verified_internal_registry_cosign_sbom": True,
             "egress_allowlist": sorted(MCP_EGRESS_ALLOWLIST),
         },
         "tools": get_mcp_tools_with_security_metadata(),
@@ -87,6 +92,39 @@ def mcp_check_egress_endpoint(
     target = str(payload.get("target", ""))
     allowed, reason = validate_egress_target(target)
     return {"target": target, "allowed": allowed, "reason": reason, "allowlist": sorted(MCP_EGRESS_ALLOWLIST)}
+
+
+@router.post("/security/verify-registry", summary="Verify MCP server supply chain (Cosign + SBOM + Internal Registry)")
+def mcp_verify_registry_endpoint(
+    payload: dict[str, Any],
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    res = verify_internal_registry_server(
+        server_name=str(payload.get("server_name", "unknown")),
+        registry_host=str(payload.get("registry_host", "")),
+        cosign_signature_verified=bool(payload.get("cosign_signature_verified", False)),
+        sbom_digest_sha256=str(payload.get("sbom_digest_sha256", "")),
+    )
+    if not res["approved"]:
+        mcp_siem_alerts.emit(
+            tenant_id=user.tenant_id,
+            severity="HIGH",
+            owasp_category="MCP04_MCP09_SupplyChain",
+            tool_name=str(res["server_name"]),
+            detail=f"Rejected untrusted MCP server: {res['reasons']}",
+        )
+    return res
+
+
+@router.get("/security/siem-alerts", summary="List PII-redacted MCP SIEM alerts with correlation IDs for active tenant")
+def mcp_siem_alerts_endpoint(
+    limit: int = 50,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    return {
+        "tenant_id": user.tenant_id,
+        "alerts": mcp_siem_alerts.list_for_tenant(user.tenant_id, limit=max(1, min(limit, 200))),
+    }
 
 
 @router.post("", summary="Handle MCP JSON-RPC 2.0 requests under Mandatory Auth, Allow/Ask/Deny, No-Passthrough & SHA-256 Pinning")

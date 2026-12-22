@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   BarChart3,
   BookOpen,
+  Camera,
   CheckCircle2,
   CloudUpload,
   Cpu,
@@ -12,6 +13,8 @@ import {
   Lock,
   LogIn,
   MessageSquare,
+  Mic,
+  MicOff,
   Palette,
   RefreshCw,
   Search,
@@ -95,6 +98,10 @@ export default function App() {
   const [streamStage, setStreamStage] = useState<string>("");
   const [askResult, setAskResult] = useState<AskResult | null>(null);
   const [history, setHistory] = useState<Array<{ question?: string; answer?: string; status?: string; created_at?: string }>>([]);
+  const [listening, setListening] = useState<boolean>(false);
+  const [capturing, setCapturing] = useState<boolean>(false);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
 
   // Upload & Docs state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -304,6 +311,98 @@ export default function App() {
     }
   };
 
+  const toggleVoiceInput = () => {
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        maxAlternatives: number;
+        onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        maxAlternatives: number;
+        onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      toast.error("Trình duyệt hiện tại chưa hỗ trợ nhập liệu giọng nói (hãy dùng Chrome hoặc Edge).");
+      return;
+    }
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+      return;
+    }
+    try {
+      const rec = new SpeechRec();
+      rec.lang = "vi-VN";
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = (ev) => {
+        const transcript = ev.results?.[0]?.[0]?.transcript || "";
+        if (transcript) {
+          setQuestion((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+          toast.success(`Đã nhận giọng nói: "${transcript}"`);
+        }
+      };
+      rec.onerror = () => {
+        setListening(false);
+        toast.error("Không thu được giọng nói. Vui lòng kiểm tra quyền micro.");
+      };
+      rec.onend = () => setListening(false);
+      recognitionRef.current = rec;
+      setListening(true);
+      rec.start();
+      toast.info("Đang nghe tiếng Việt... Hãy nói câu hỏi của bạn.");
+    } catch {
+      setListening(false);
+      toast.error("Không thể khởi động nhận diện giọng nói.");
+    }
+  };
+
+  const handleCameraCapture = async (file: File | null) => {
+    if (!file) return;
+    setCapturing(true);
+    toast.info(`Đang quét OCR & nạp nhanh ảnh "${file.name}"...`);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("classification", "internal");
+      fd.append("enable_office_formats", "true");
+      fd.append("enable_ocr", "true");
+      fd.append("persist_to_db", String(useDb));
+      fd.append("tenant_slug", activeProfile?.tenant_slug || "abc-corp");
+      const res = await fetch("/api/v1/ingestion/upload", {
+        method: "POST",
+        headers: authHeaders(),
+        body: fd,
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(d.message || "Không thể quét OCR tệp ảnh này.");
+      } else {
+        toast.success(`Đã quét OCR & nạp "${d.source_file}" (${d.total_chunks} đoạn). Bạn có thể hỏi ngay!`);
+        loadDocs();
+      }
+    } catch {
+      toast.error("Lỗi kết nối khi gửi ảnh chụp OCR.");
+    } finally {
+      setCapturing(false);
+      if (cameraInputRef.current) cameraInputRef.current.value = "";
+    }
+  };
+
   const downloadBinary = async (url: string, body: unknown, filename: string) => {
     const res = await fetch(url, {
       method: "POST",
@@ -450,7 +549,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 p-6">
+        <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 p-4 pb-24 md:p-6 md:pb-6">
           {/* KPI Stats Row */}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Card className="p-4">
@@ -513,26 +612,55 @@ export default function App() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4 pt-5">
+                  <input
+                    ref={cameraInputRef}
+                    type="file"
+                    accept="image/*,.pdf"
+                    capture="environment"
+                    className="hidden"
+                    onChange={(e) => handleCameraCapture(e.target.files?.[0] || null)}
+                  />
                   <Textarea
                     value={question}
                     onChange={(e) => setQuestion(e.target.value)}
-                    placeholder="Nhập câu hỏi (ví dụ: Chính sách nghỉ phép năm của công ty quy định như thế nào?)"
+                    placeholder="Nhập câu hỏi, bấm Micro để nói tiếng Việt, hoặc bấm Chụp ảnh để quét tài liệu ngay..."
                     className="min-h-[96px] text-sm"
                     onKeyDown={(e) => {
                       if (e.ctrlKey && e.key === "Enter") handleAsk();
                     }}
                   />
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Button onClick={() => handleAsk()} disabled={asking}>
                         <Send className="h-4 w-4" /> {asking ? "Đang kiểm chứng..." : "Hỏi & Kiểm chứng"}
                       </Button>
-                      <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                      <Button
+                        type="button"
+                        variant={listening ? "destructive" : "outline"}
+                        size="sm"
+                        onClick={toggleVoiceInput}
+                        title="Nhập câu hỏi bằng giọng nói tiếng Việt"
+                      >
+                        {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                        {listening ? "Dừng nghe" : "Nói câu hỏi"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={capturing}
+                        onClick={() => cameraInputRef.current?.click()}
+                        title="Chụp ảnh tài liệu hoặc chọn ảnh JPG/PNG/WEBP để quét OCR trực tiếp"
+                      >
+                        <Camera className="h-4 w-4" />
+                        {capturing ? "Đang quét OCR..." : "Chụp ảnh OCR"}
+                      </Button>
+                      <label className="ml-1 flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
                         <input type="checkbox" className="rounded" checked={useDb} onChange={(e) => setUseDb(e.target.checked)} />
-                        Truy vấn Neon PostgreSQL + pgvector
+                        Neon pgvector
                       </label>
                     </div>
-                    <span className="text-[11px] text-muted-foreground">Phím tắt: Ctrl + Enter</span>
+                    <span className="hidden text-[11px] text-muted-foreground sm:inline">Phím tắt: Ctrl + Enter</span>
                   </div>
 
                   <div className="flex flex-wrap gap-2 border-t pt-3">
@@ -682,7 +810,7 @@ export default function App() {
                       <div className="mt-3 space-y-1">
                         <div className="text-sm font-semibold">Bấm để chọn tệp hoặc kéo thả vào đây</div>
                         <div className="text-xs text-muted-foreground">
-                          Hỗ trợ PDF, DOCX, XLSX, TXT, Markdown, HTML, CSV (tối đa 10 MB)
+                          Hỗ trợ PDF, DOCX, XLSX, TXT, MD, HTML, CSV và Ảnh chụp JPG/PNG/WEBP (OCR, tối đa 10 MB)
                         </div>
                       </div>
                     )}
@@ -1051,6 +1179,26 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {/* Mobile Bottom Navigation Bar (PWA / One-hand mobile UX) */}
+      <nav
+        aria-label="Điều hướng di động"
+        className="fixed bottom-0 left-0 right-0 z-20 flex items-center justify-around border-t bg-card/95 px-1 py-1.5 backdrop-blur md:hidden"
+      >
+        {navItems.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setTab(item.id)}
+            className={`flex flex-1 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[10px] font-medium transition-colors ${
+              tab === item.id ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {item.icon}
+            <span className="truncate max-w-[64px]">{item.label.split(" ")[0]}</span>
+          </button>
+        ))}
+      </nav>
     </div>
   );
 }

@@ -272,8 +272,25 @@ async def upload_and_ingest_document(
     filename = sanitize_filename(file.filename)
 
     allowed_exts = (
-        tuple(dict.fromkeys((*settings.allowed_extensions, ".md", ".html", ".htm", ".csv", ".pdf", ".docx", ".xlsx")))
-        if enable_office_formats
+        tuple(
+            dict.fromkeys(
+                (
+                    *settings.allowed_extensions,
+                    ".md",
+                    ".html",
+                    ".htm",
+                    ".csv",
+                    ".pdf",
+                    ".docx",
+                    ".xlsx",
+                    ".jpg",
+                    ".jpeg",
+                    ".png",
+                    ".webp",
+                )
+            )
+        )
+        if (enable_office_formats or enable_ocr)
         else settings.allowed_extensions
     )
     extension = Path(filename).suffix.lower()

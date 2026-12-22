@@ -92,6 +92,9 @@ class Settings:
     ollama_embedding_model: str = "nomic-embed-text"
     ollama_llm_model: str = "qwen2.5:7b"
     # Enterprise infrastructure & distributed scale settings
+    pgvector_hnsw_ef_search: int = 100
+    pgvector_hnsw_iterative_scan: str = "relaxed_order"
+    pgvector_hnsw_max_scan_tuples: int = 20000
     database_read_url: str = ""
     db_use_pgbouncer: bool = False
     redis_url: str = ""
@@ -246,6 +249,11 @@ def get_settings() -> Settings:
         max_file_size_bytes=max_file_size_bytes,
         allowed_extensions=_parse_extensions_env("ALLOWED_EXTENSIONS", (".txt",)),
         database_url=os.getenv("DATABASE_URL", "").strip(),
+        pgvector_hnsw_ef_search=_parse_int_env("PGVECTOR_HNSW_EF_SEARCH", 100),
+        pgvector_hnsw_iterative_scan=(
+            os.getenv("PGVECTOR_HNSW_ITERATIVE_SCAN", "relaxed_order").strip().lower() or "relaxed_order"
+        ),
+        pgvector_hnsw_max_scan_tuples=_parse_int_env("PGVECTOR_HNSW_MAX_SCAN_TUPLES", 20000),
         database_read_url=os.getenv("DATABASE_READ_URL", "").strip(),
         db_use_pgbouncer=_parse_bool_env("DB_USE_PGBOUNCER", False),
         redis_url=os.getenv("REDIS_URL", "").strip(),

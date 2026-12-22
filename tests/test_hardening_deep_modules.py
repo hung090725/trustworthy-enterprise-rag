@@ -9,9 +9,13 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app.ai.llm_router import FallbackResilientLLM
-from app.core.exceptions import AuthorizationError
+from app.core.config import settings
+from app.core.exceptions import AuthorizationError, DocumentReadError
 from app.core.pii import ReversiblePiiTokenizer, mask_pii
 from app.db.models import Base, Document, KnowledgeEdge, KnowledgeEntity, Tenant
+from app.db.repository import DocumentRepository
+from app.ingestion.loader import extract_text_from_bytes
+from app.ingestion.security_scan import verify_file_signature
 from app.rag.guardrails import sanitize_indirect_injection_in_chunk
 from app.rag.temporal import build_temporal_sql_filter, filter_active_documents_in_db
 from app.rag.text_to_sql import validate_readonly_sql
@@ -169,3 +173,38 @@ def test_graphrag_llm_extraction_and_db_persistence():
         assert saved == 1
         assert len(session.execute(select(KnowledgeEntity)).scalars().all()) == 2
         assert len(session.execute(select(KnowledgeEdge)).scalars().all()) == 1
+
+
+def test_pgvector_hnsw_rls_iterative_scan_config_and_safe_session_helper():
+    assert settings.pgvector_hnsw_ef_search >= 40
+    assert settings.pgvector_hnsw_iterative_scan in {"relaxed_order", "strict_order", "off"}
+    assert settings.pgvector_hnsw_max_scan_tuples >= 1000
+
+    # Verify _configure_hnsw_rls_session safely handles non-Postgres (SQLite) without raising
+    engine = create_engine("sqlite+pysqlite:///:memory:", future=True)
+    SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    with SessionLocal() as session:
+        repo = DocumentRepository(session)
+        repo._configure_hnsw_rls_session()
+
+
+def test_direct_image_upload_magic_bytes_and_ocr_extraction():
+    valid_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    valid_jpg = b"\xff\xd8\xff\xe0" + b"\x00" * 32
+    valid_webp = b"RIFF\x24\x00\x00\x00WEBP" + b"\x00" * 32
+
+    verify_file_signature(valid_png, ".png", "receipt.png")
+    verify_file_signature(valid_jpg, ".jpg", "photo.jpg")
+    verify_file_signature(valid_webp, ".webp", "scan.webp")
+
+    with pytest.raises(DocumentReadError):
+        verify_file_signature(b"NOT_A_PNG_FILE", ".png", "fake.png")
+
+    extracted = extract_text_from_bytes(
+        valid_png,
+        ".png",
+        "receipt.png",
+        enable_ocr=True,
+        ocr_fn=lambda _raw, _name: "Hóa đơn dịch vụ: 1.500.000 VNĐ",
+    )
+    assert "1.500.000 VNĐ" in extracted

@@ -104,6 +104,21 @@ def verify_file_signature(raw_bytes: bytes, extension: str, filename: str) -> No
             raise DocumentReadError(f"Binary content detected inside text file '{filename}'.")
         return
 
+    if ext in {".jpg", ".jpeg"}:
+        if not raw_bytes.startswith(b"\xff\xd8\xff"):
+            raise DocumentReadError(f"File '{filename}' does not match JPEG image signature.")
+        return
+
+    if ext == ".png":
+        if not raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise DocumentReadError(f"File '{filename}' does not match PNG image signature.")
+        return
+
+    if ext == ".webp":
+        if not (raw_bytes.startswith(b"RIFF") and raw_bytes[8:12] == b"WEBP"):
+            raise DocumentReadError(f"File '{filename}' does not match WEBP image signature.")
+        return
+
 
 def check_extracted_text_limit(
     text: str,

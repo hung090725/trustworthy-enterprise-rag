@@ -57,6 +57,28 @@ class DocumentRepository:
         if bind is not None and bind.dialect.name == "postgresql":
             set_tenant_context(self.session, str(tenant_id))
 
+    def _configure_hnsw_rls_session(self) -> None:
+        """Enable pgvector >= 0.8.0 HNSW iterative scan & ef_search so RLS filtering never starves small tenants."""
+        bind = self.session.get_bind()
+        if bind is None or bind.dialect.name != "postgresql":
+            return
+        ef = max(40, int(settings.pgvector_hnsw_ef_search))
+        max_tuples = max(1000, int(settings.pgvector_hnsw_max_scan_tuples))
+        mode = settings.pgvector_hnsw_iterative_scan
+        if mode not in {"off", "relaxed_order", "strict_order"}:
+            mode = "relaxed_order"
+        for stmt_sql in (
+            f"SET LOCAL hnsw.ef_search = {ef}",
+            f"SET LOCAL hnsw.iterative_scan = {mode}",
+            f"SET LOCAL hnsw.max_scan_tuples = {max_tuples}",
+        ):
+            try:
+                with self.session.begin_nested():
+                    self.session.execute(text(stmt_sql))
+            except Exception:
+                # Gracefully ignore on pgvector < 0.8.0 without aborting the outer transaction
+                pass
+
     def save_ingested_document(
         self,
         *,
@@ -332,6 +354,7 @@ class DocumentRepository:
             return []
 
         self._bind_rls_if_postgres(tid)
+        self._configure_hnsw_rls_session()
         sql = text(build_pgvector_hybrid_sql())
         vec_literal = "[" + ",".join(str(float(x)) for x in query_embedding) + "]"
         rows = (

@@ -251,6 +251,20 @@ def extract_text_from_bytes(
         content = "\n\n".join(sheet_parts)
         if not content.strip():
             raise EmptyDocumentError(f"XLSX spreadsheet '{filename}' contains no extractable cells.")
+    elif ext in {".jpg", ".jpeg", ".png", ".webp"}:
+        mime_map = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
+        if not enable_ocr and ocr_fn is None:
+            raise DocumentReadError(
+                f"Image file '{filename}' requires enable_ocr=true for Vision OCR extraction."
+            )
+        if ocr_fn is not None:
+            content = ocr_fn(raw_bytes, filename)
+        else:
+            from app.ingestion.ocr import extract_pdf_text_via_gemini_ocr
+
+            content = extract_pdf_text_via_gemini_ocr(raw_bytes, filename, mime_type=mime_map[ext])
+        if not content or not content.strip():
+            raise EmptyDocumentError(f"No readable text extracted from image '{filename}'.")
     else:
         raise UnsupportedFormatError(f"Unsupported file format '{ext or 'none'}'.")
 

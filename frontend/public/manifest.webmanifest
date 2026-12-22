@@ -1,0 +1,9 @@
+{
+  "name": "Trustworthy Enterprise AI",
+  "short_name": "Trustworthy AI",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f0f6fc",
+  "theme_color": "#0369a1",
+  "description": "Nền tảng AI Tri thức Doanh nghiệp Có Kiểm chứng — hỗ trợ giọng nói & chụp ảnh tài liệu"
+}

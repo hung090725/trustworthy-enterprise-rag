@@ -42,7 +42,7 @@ class TestPhase13DevOpsAndEnvironments:
         assert ".env" in dockerignore
 
         compose = (_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-        assert "pgvector/pgvector:pg16" in compose
+        assert "pgvector/pgvector:0.8.0-pg16" in compose
         assert "alembic" in compose
         assert "postgres_data:" in compose
 

@@ -24,7 +24,9 @@ def test_portal_ui_uses_strict_csp_external_js_and_xss_escaping() -> None:
     assert "script-src 'self';" in csp
     assert "script-src 'self' 'unsafe-inline'" not in csp
 
-    html = resp.text
+    legacy_resp = client.get("/legacy")
+    assert legacy_resp.status_code == 200
+    html = legacy_resp.text
     assert 'href="/static/styles.css' in html
     assert 'src="/static/app.js' in html
     assert "onclick=" not in html

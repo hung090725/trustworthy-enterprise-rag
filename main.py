@@ -221,7 +221,15 @@ def create_app() -> FastAPI:
 
     @application.get("/", include_in_schema=False)
     def serve_demo_ui() -> FileResponse:
-        """Serve the built-in lightweight Web UI for interactive demo."""
+        """Serve the React + Tailwind + shadcn/ui production bundle when built, else fallback HTML."""
+        shadcn_index = static_dir / "shadcn" / "index.html"
+        if shadcn_index.exists():
+            return FileResponse(shadcn_index)
+        return FileResponse(static_dir / "index.html")
+
+    @application.get("/legacy", include_in_schema=False)
+    def serve_legacy_ui() -> FileResponse:
+        """Serve the lightweight vanilla HTML fallback portal."""
         return FileResponse(static_dir / "index.html")
 
     application.include_router(auth_router)

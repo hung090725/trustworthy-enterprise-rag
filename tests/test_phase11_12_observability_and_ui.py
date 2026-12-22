@@ -95,7 +95,11 @@ class TestPhase12EnterprisePortalAndBackendSecurity:
 
     def test_portal_ui_contains_all_enterprise_sections(self) -> None:
         client = TestClient(app)
-        resp = client.get("/")
+        root_resp = client.get("/")
+        assert root_resp.status_code == 200
+        assert "/static/shadcn/" in root_resp.text
+
+        resp = client.get("/legacy")
         assert resp.status_code == 200
         html = resp.text
         for section in (

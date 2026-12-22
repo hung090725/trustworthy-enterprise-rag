@@ -26,3 +26,4 @@ HungNV279_Nop_Tuan2/
 .DS_Store
 Thumbs.db
 ~$*.docx
+node_modules/

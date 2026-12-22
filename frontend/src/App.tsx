@@ -1,19 +1,24 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   BarChart3,
   BookOpen,
   CheckCircle2,
+  CloudUpload,
+  Cpu,
   Database,
+  FileCode2,
   FileSpreadsheet,
   FileText,
+  Lock,
   LogIn,
   MessageSquare,
   Palette,
   RefreshCw,
+  Search,
   Send,
   ShieldCheck,
   Sparkles,
-  Upload,
+  UserCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Textarea } from "@/components/ui/primitives";
@@ -46,21 +51,36 @@ interface AskResult {
   verified_claims: CitationItem[];
   has_contradiction?: boolean;
   contradiction_note?: string;
-  conversation_id?: string | null;
+}
+
+interface DocItem {
+  id: string;
+  source_file: string;
+  classification: string;
+  department?: string | null;
+  status: string;
+  char_count?: number;
 }
 
 type TabKey = "chat" | "docs" | "studio" | "security" | "login";
 
 const PALETTES = [
-  { id: "emerald", label: "Xanh Ngọc (Dịu mắt)" },
-  { id: "ocean", label: "Xanh Đại Dương" },
-  { id: "violet", label: "Tím Thanh Lịch" },
-  { id: "dark", label: "Tối Dịu Mắt" },
+  { id: "emerald", label: "Xanh Ngọc (Dịu mắt)", sidebar: "bg-emerald-950 text-emerald-50 border-emerald-900" },
+  { id: "ocean", label: "Xanh Đại Dương", sidebar: "bg-slate-900 text-slate-50 border-slate-800" },
+  { id: "violet", label: "Tím Thanh Lịch", sidebar: "bg-violet-950 text-violet-50 border-violet-900" },
+  { id: "dark", label: "Tối Dịu Mắt", sidebar: "bg-zinc-950 text-zinc-100 border-zinc-800" },
+] as const;
+
+const CLASSIFICATIONS = [
+  { id: "public", label: "Public", desc: "Công khai nội bộ" },
+  { id: "internal", label: "Internal", desc: "Nội bộ công ty" },
+  { id: "confidential", label: "Confidential", desc: "Mật phòng ban" },
+  { id: "restricted", label: "Restricted", desc: "Tối mật + MFA" },
 ] as const;
 
 export default function App() {
   const [tab, setTab] = useState<TabKey>("chat");
-  const [palette, setPalette] = useState<string>(() => localStorage.getItem("rag_palette") || "emerald");
+  const [palette, setPalette] = useState<string>(() => localStorage.getItem("rag_palette") || "ocean");
   const [profiles, setProfiles] = useState<DemoProfile[]>([]);
   const [profileId, setProfileId] = useState<string>("");
   const [jwtToken, setJwtToken] = useState<string>(() => localStorage.getItem("rag_jwt") || "");
@@ -69,6 +89,7 @@ export default function App() {
 
   // Chat state
   const [question, setQuestion] = useState<string>("");
+  const [lastAsked, setLastAsked] = useState<string>("");
   const [useDb, setUseDb] = useState<boolean>(true);
   const [asking, setAsking] = useState<boolean>(false);
   const [streamStage, setStreamStage] = useState<string>("");
@@ -76,23 +97,26 @@ export default function App() {
   const [history, setHistory] = useState<Array<{ question?: string; answer?: string; status?: string; created_at?: string }>>([]);
 
   // Upload & Docs state
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [isDragging, setIsDragging] = useState<boolean>(false);
   const [classification, setClassification] = useState<string>("internal");
   const [enableOffice, setEnableOffice] = useState<boolean>(true);
   const [enableOcr, setEnableOcr] = useState<boolean>(false);
   const [uploading, setUploading] = useState<boolean>(false);
-  const [docs, setDocs] = useState<Array<{ id: string; source_file: string; classification: string; status: string }>>([]);
+  const [docs, setDocs] = useState<DocItem[]>([]);
+  const [docSearch, setDocSearch] = useState<string>("");
 
   // Studio & Workflows state
   const [studioTopic, setStudioTopic] = useState<string>("nghỉ phép");
-  const [studioOut, setStudioOut] = useState<string>("Bấm một nút phía trên để tạo báo cáo hoặc câu hỏi trắc nghiệm.");
+  const [studioOut, setStudioOut] = useState<string>("Chọn một chức năng phía trên để tạo báo cáo Word (.docx), Markdown hoặc bộ Quiz đào tạo có trích dẫn.");
   const [diffOld, setDiffOld] = useState<string>("Nhân viên chính thức được hưởng 12 ngày nghỉ phép năm.");
   const [diffNew, setDiffNew] = useState<string>("Nhân viên chính thức được hưởng 15 ngày nghỉ phép năm.");
-  const [workflowOut, setWorkflowOut] = useState<string>("Kết quả so sánh phiên bản, kiểm tra tuân thủ hoặc phê duyệt HITL sẽ hiện ở đây.");
+  const [workflowOut, setWorkflowOut] = useState<string>("Kết quả so sánh phiên bản, kiểm tra tuân thủ hoặc phê duyệt HITL sẽ hiển thị tại đây.");
   const [hitlActionId, setHitlActionId] = useState<string | null>(null);
 
   // Security & LLMOps state
-  const [secOut, setSecOut] = useState<string>("Bấm nút phía trên để kiểm tra trực tiếp Red-Teaming, ISO 27001/42001, Golden Eval hoặc Scale Status.");
+  const [secOut, setSecOut] = useState<string>("Bấm các nút phía trên để chạy Red-Teaming, xuất hồ sơ ISO/IEC 27001 & 42001, Golden QA Eval hoặc xem trạng thái Scale.");
 
   // Login state
   const [loginTenant, setLoginTenant] = useState("abc-corp");
@@ -106,6 +130,7 @@ export default function App() {
   }, [palette]);
 
   const activeProfile = profiles.find((p) => p.id === profileId) || profiles[0];
+  const activePaletteCfg = PALETTES.find((p) => p.id === palette) || PALETTES[1];
 
   const authHeaders = (extra: Record<string, string> = {}): Record<string, string> => {
     const h: Record<string, string> = { ...extra };
@@ -126,13 +151,13 @@ export default function App() {
         const db = d.database || {};
         if (db.reachable && db.pgvector) {
           setHealthOk(true);
-          setHealthText("Neon PostgreSQL + pgvector: Sẵn sàng");
+          setHealthText("Neon PostgreSQL + pgvector");
         } else {
           setHealthOk(false);
-          setHealthText("Chế độ In-Memory Demo");
+          setHealthText("In-Memory Demo");
         }
       })
-      .catch(() => setHealthText("Không kết nối được backend"));
+      .catch(() => setHealthText("Mất kết nối API"));
 
     fetch("/api/v1/rag/demo-profiles")
       .then((r) => r.json())
@@ -161,7 +186,7 @@ export default function App() {
   const loadDocs = async () => {
     try {
       const slug = activeProfile?.tenant_slug || "abc-corp";
-      const res = await fetch(`/api/v1/admin/documents?tenant_slug=${encodeURIComponent(slug)}&page_size=20`, {
+      const res = await fetch(`/api/v1/admin/documents?tenant_slug=${encodeURIComponent(slug)}&page_size=50`, {
         headers: authHeaders(),
       });
       if (res.ok) {
@@ -178,7 +203,7 @@ export default function App() {
       loadHistory();
       loadDocs();
     }
-  }, [profileId, jwtToken]);
+  }, [profileId, jwtToken, profiles.length]);
 
   const handleAsk = async (overrideQ?: string) => {
     const q = (overrideQ ?? question).trim();
@@ -187,6 +212,7 @@ export default function App() {
       return;
     }
     if (overrideQ) setQuestion(overrideQ);
+    setLastAsked(q);
     setAsking(true);
     setStreamStage("Đang kết nối luồng kiểm chứng SSE...");
     try {
@@ -246,7 +272,7 @@ export default function App() {
 
   const handleUpload = async () => {
     if (!uploadFile) {
-      toast.error("Vui lòng chọn tệp tài liệu trước.");
+      toast.error("Vui lòng chọn hoặc kéo thả tệp tài liệu trước.");
       return;
     }
     setUploading(true);
@@ -318,6 +344,10 @@ export default function App() {
     toast.success("Đã đăng xuất về chế độ Demo RBAC.");
   };
 
+  const filteredDocs = docs.filter((d) =>
+    d.source_file.toLowerCase().includes(docSearch.trim().toLowerCase())
+  );
+
   const navItems: Array<{ id: TabKey; label: string; icon: React.ReactNode }> = [
     { id: "chat", label: "AI Chat & Trích dẫn", icon: <MessageSquare className="h-4 w-4" /> },
     { id: "docs", label: "Tài liệu & Upload", icon: <FileText className="h-4 w-4" /> },
@@ -328,16 +358,16 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen bg-background text-foreground">
-      {/* Sidebar */}
-      <aside className="hidden w-64 shrink-0 flex-col justify-between border-r bg-card p-4 md:flex">
+      {/* High-contrast Enterprise Sidebar */}
+      <aside className={`hidden w-64 shrink-0 flex-col justify-between border-r p-4 md:flex ${activePaletteCfg.sidebar}`}>
         <div className="space-y-6">
-          <div className="flex items-center gap-2.5 px-2">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-sm">
+          <div className="flex items-center gap-3 border-b border-white/10 px-2 pb-4">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/15 text-white ring-1 ring-white/20">
               <ShieldCheck className="h-5 w-5" />
             </div>
             <div>
-              <div className="text-sm font-bold tracking-tight">Trustworthy RAG</div>
-              <div className="text-[11px] text-muted-foreground">shadcn/ui · Enterprise AI</div>
+              <div className="text-sm font-bold tracking-tight text-white">Trustworthy RAG</div>
+              <div className="text-[11px] text-white/60">Enterprise AI · shadcn/ui</div>
             </div>
           </div>
 
@@ -346,10 +376,10 @@ export default function App() {
               <button
                 key={item.id}
                 onClick={() => setTab(item.id)}
-                className={`flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
                   tab === item.id
-                    ? "bg-primary text-primary-foreground shadow-sm"
-                    : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-white/75 hover:bg-white/10 hover:text-white"
                 }`}
               >
                 {item.icon}
@@ -359,32 +389,32 @@ export default function App() {
           </nav>
         </div>
 
-        <div className="space-y-2 rounded-lg border bg-muted/50 p-3">
-          <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <div className="space-y-2 rounded-xl border border-white/15 bg-white/5 p-3">
+          <label className="text-[10px] font-semibold uppercase tracking-wider text-white/60">
             Hồ sơ Quyền (Demo RBAC)
           </label>
           <select
-            className="w-full rounded-md border bg-card px-2.5 py-1.5 text-xs"
+            className="w-full rounded-md border border-white/20 bg-black/30 px-2.5 py-1.5 text-xs text-white outline-none"
             value={profileId}
             onChange={(e) => setProfileId(e.target.value)}
           >
             {profiles.map((p) => (
-              <option key={p.id} value={p.id}>
+              <option key={p.id} value={p.id} className="bg-slate-900 text-white">
                 {p.label}
               </option>
             ))}
           </select>
           {activeProfile && (
-            <p className="text-[11px] leading-relaxed text-muted-foreground">{activeProfile.description}</p>
+            <p className="text-[11px] leading-relaxed text-white/70">{activeProfile.description}</p>
           )}
         </div>
       </aside>
 
-      {/* Main Content */}
-      <div className="flex flex-1 flex-col min-w-0">
-        <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b bg-card/95 px-6 py-3">
+      {/* Main Workspace */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b bg-card px-6 py-3.5 shadow-sm">
           <div>
-            <h1 className="text-base font-semibold tracking-tight">
+            <h1 className="text-base font-bold tracking-tight">
               Nền tảng AI Tri thức Doanh nghiệp Có Kiểm chứng
             </h1>
             <p className="text-xs text-muted-foreground">
@@ -395,15 +425,14 @@ export default function App() {
             <Badge tone={healthOk ? "success" : "warning"}>
               <Database className="h-3 w-3" /> {healthText}
             </Badge>
-            <Badge tone="secondary">{jwtToken ? "Đã đăng nhập JWT" : "Chế độ Demo RBAC"}</Badge>
-            <div className="flex items-center gap-1.5 rounded-full border bg-card px-2.5 py-1 text-xs">
+            <div className="flex items-center gap-1.5 rounded-full border bg-muted/50 px-3 py-1 text-xs">
               <Palette className="h-3.5 w-3.5 text-muted-foreground" />
               <select
-                className="bg-transparent text-xs font-medium outline-none"
+                className="cursor-pointer bg-transparent text-xs font-medium outline-none"
                 value={palette}
                 onChange={(e) => {
                   setPalette(e.target.value);
-                  toast.success("Đã đổi bảng màu giao diện");
+                  toast.success("Đã chuyển bảng màu giao diện");
                 }}
               >
                 {PALETTES.map((p) => (
@@ -415,61 +444,124 @@ export default function App() {
             </div>
             <Button variant="outline" size="sm" asChild>
               <a href="/docs" target="_blank" rel="noreferrer">
-                <BookOpen className="h-3.5 w-3.5" /> Swagger (/docs)
+                <BookOpen className="h-3.5 w-3.5" /> Swagger
               </a>
             </Button>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 p-6">
+        <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 p-6">
+          {/* KPI Stats Row */}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Card className="p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-muted-foreground">Tài liệu được cấp quyền</span>
+                <div className="rounded-md bg-primary/10 p-1.5 text-primary">
+                  <FileText className="h-4 w-4" />
+                </div>
+              </div>
+              <div className="mt-2 text-2xl font-bold">{docs.length}</div>
+              <p className="text-[11px] text-muted-foreground">Lọc theo RBAC &amp; Tenant hiện tại</p>
+            </Card>
+
+            <Card className="p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-muted-foreground">Vai trò đang hoạt động</span>
+                <div className="rounded-md bg-emerald-500/10 p-1.5 text-emerald-600 dark:text-emerald-400">
+                  <UserCheck className="h-4 w-4" />
+                </div>
+              </div>
+              <div className="mt-2 truncate text-lg font-bold capitalize">
+                {jwtToken ? "JWT User" : activeProfile?.role || "viewer"}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Tenant: <code>{activeProfile?.tenant_slug || "abc-corp"}</code>
+              </p>
+            </Card>
+
+            <Card className="p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-muted-foreground">Lá chắn Bảo mật</span>
+                <div className="rounded-md bg-blue-500/10 p-1.5 text-blue-600 dark:text-blue-400">
+                  <Lock className="h-4 w-4" />
+                </div>
+              </div>
+              <div className="mt-2 text-lg font-bold">FORCE RLS + NLI</div>
+              <p className="text-[11px] text-muted-foreground">Chặn rò rỉ chéo &amp; Prompt Injection</p>
+            </Card>
+
+            <Card className="p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-muted-foreground">Lõi AI &amp; Vector</span>
+                <div className="rounded-md bg-violet-500/10 p-1.5 text-violet-600 dark:text-violet-400">
+                  <Cpu className="h-4 w-4" />
+                </div>
+              </div>
+              <div className="mt-2 text-lg font-bold">pgvector 768d</div>
+              <p className="text-[11px] text-muted-foreground">Hybrid RRF + SSE Streaming</p>
+            </Card>
+          </div>
+
           {/* TAB 1: CHAT */}
           {tab === "chat" && (
             <div className="grid gap-6 lg:grid-cols-3">
               <Card className="lg:col-span-2">
-                <CardHeader>
-                  <CardTitle>AI Chat &amp; Citation Viewer (SSE Streaming)</CardTitle>
+                <CardHeader className="border-b bg-muted/30">
+                  <CardTitle>AI Chat &amp; Citation Viewer</CardTitle>
                   <CardDescription>
-                    Mọi câu trả lời đều lọc quyền RBAC/Tenant trước và đối chiếu nguyên văn trích dẫn.
+                    Hỏi đáp trực tiếp trên kho tri thức doanh nghiệp với kiểm chứng trích dẫn nguyên văn.
                   </CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-4">
+                <CardContent className="space-y-4 pt-5">
                   <Textarea
                     value={question}
                     onChange={(e) => setQuestion(e.target.value)}
-                    placeholder="Nhập câu hỏi về chính sách nghỉ phép, quy trình IT, bảo mật..."
+                    placeholder="Nhập câu hỏi (ví dụ: Chính sách nghỉ phép năm của công ty quy định như thế nào?)"
+                    className="min-h-[96px] text-sm"
                     onKeyDown={(e) => {
                       if (e.ctrlKey && e.key === "Enter") handleAsk();
                     }}
                   />
-                  <div className="flex flex-wrap items-center gap-3">
-                    <Button onClick={() => handleAsk()} disabled={asking}>
-                      <Send className="h-4 w-4" /> {asking ? "Đang xử lý..." : "Hỏi & Kiểm chứng"}
-                    </Button>
-                    <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <input type="checkbox" checked={useDb} onChange={(e) => setUseDb(e.target.checked)} />
-                      Truy vấn Neon PostgreSQL + pgvector
-                    </label>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <Button onClick={() => handleAsk()} disabled={asking}>
+                        <Send className="h-4 w-4" /> {asking ? "Đang kiểm chứng..." : "Hỏi & Kiểm chứng"}
+                      </Button>
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                        <input type="checkbox" className="rounded" checked={useDb} onChange={(e) => setUseDb(e.target.checked)} />
+                        Truy vấn Neon PostgreSQL + pgvector
+                      </label>
+                    </div>
+                    <span className="text-[11px] text-muted-foreground">Phím tắt: Ctrl + Enter</span>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Button variant="outline" size="sm" onClick={() => handleAsk("Chính sách nghỉ phép năm của công ty quy định như thế nào?")}>
+
+                  <div className="flex flex-wrap gap-2 border-t pt-3">
+                    <span className="self-center text-xs font-medium text-muted-foreground">Gợi ý nhanh:</span>
+                    <Button variant="secondary" size="sm" onClick={() => handleAsk("Chính sách nghỉ phép năm của công ty quy định như thế nào?")}>
                       Phép năm (HR)
                     </Button>
-                    <Button variant="outline" size="sm" onClick={() => handleAsk("Quy trình xử lý sự cố P1 của phòng IT là gì?")}>
+                    <Button variant="secondary" size="sm" onClick={() => handleAsk("Quy trình xử lý sự cố P1 của phòng IT là gì?")}>
                       SLA sự cố P1 (IT)
                     </Button>
-                    <Button variant="outline" size="sm" onClick={() => handleAsk("Giá cổ phiếu công ty ngày mai tăng bao nhiêu?")}>
+                    <Button variant="secondary" size="sm" onClick={() => handleAsk("Giá cổ phiếu công ty ngày mai tăng bao nhiêu?")}>
                       Ngoài phạm vi (Abstain)
                     </Button>
                   </div>
 
                   {streamStage && (
-                    <div className="rounded-md border bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
-                      {streamStage}
+                    <div className="flex items-center gap-2 rounded-lg border border-primary/25 bg-primary/5 px-3.5 py-2.5 text-xs font-medium text-primary">
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                      <span>{streamStage}</span>
                     </div>
                   )}
 
-                  {askResult && (
-                    <div className="space-y-3 rounded-lg border bg-muted/30 p-4">
+                  {askResult ? (
+                    <div className="space-y-3 rounded-xl border bg-muted/25 p-4">
+                      {lastAsked && (
+                        <div className="rounded-lg bg-primary/10 px-3 py-2 text-xs font-medium text-primary">
+                          Câu hỏi: {lastAsked}
+                        </div>
+                      )}
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge tone={askResult.status === "verified" ? "success" : "warning"}>
                           <CheckCircle2 className="h-3 w-3" /> {askResult.status}
@@ -479,13 +571,17 @@ export default function App() {
                           <strong>{Math.round((askResult.verification_ratio || 0) * 100)}%</strong>
                         </span>
                       </div>
-                      <div className="whitespace-pre-wrap text-sm leading-relaxed">{askResult.answer}</div>
+                      <div className="whitespace-pre-wrap rounded-lg border bg-card p-3.5 text-sm leading-relaxed">
+                        {askResult.answer}
+                      </div>
                       {askResult.verified_claims?.length > 0 && (
-                        <div className="space-y-2 pt-2">
-                          <div className="text-xs font-semibold text-muted-foreground">Trích dẫn đã kiểm chứng:</div>
+                        <div className="space-y-2 pt-1">
+                          <div className="text-xs font-semibold text-muted-foreground">
+                            Bằng chứng trích dẫn nguyên văn ({askResult.verified_claims.length}):
+                          </div>
                           {askResult.verified_claims.map((c, idx) => (
-                            <div key={idx} className="rounded-md border bg-card p-3 text-xs">
-                              <div className="font-mono text-[11px] text-primary">
+                            <div key={idx} className="rounded-lg border-l-4 border-l-primary border bg-card p-3 text-xs">
+                              <div className="font-mono text-[11px] font-semibold text-primary">
                                 {c.source_location || `${c.source_file}#chunk-${c.chunk_index ?? 0}`}
                               </div>
                               <div className="mt-1 italic text-muted-foreground">"{c.quote}"</div>
@@ -494,12 +590,20 @@ export default function App() {
                         </div>
                       )}
                     </div>
+                  ) : (
+                    <div className="rounded-xl border border-dashed bg-muted/20 p-8 text-center">
+                      <MessageSquare className="mx-auto h-8 w-8 text-muted-foreground/50" />
+                      <p className="mt-2 text-sm font-medium">Sẵn sàng hỏi đáp có kiểm chứng</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Nhập câu hỏi hoặc bấm 1 câu gợi ý nhanh phía trên để xem hệ thống truy xuất &amp; đối chiếu nguồn.
+                      </p>
+                    </div>
                   )}
                 </CardContent>
               </Card>
 
               <Card>
-                <CardHeader className="flex flex-row items-center justify-between space-y-0">
+                <CardHeader className="flex flex-row items-center justify-between space-y-0 border-b bg-muted/30">
                   <div>
                     <CardTitle>Lịch sử Hội thoại</CardTitle>
                     <CardDescription>Lưu bền vững trên PostgreSQL</CardDescription>
@@ -508,14 +612,16 @@ export default function App() {
                     <RefreshCw className="h-3.5 w-3.5" />
                   </Button>
                 </CardHeader>
-                <CardContent className="space-y-2.5">
+                <CardContent className="space-y-2.5 pt-4">
                   {history.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">Chưa có lịch sử hội thoại nào.</p>
+                    <div className="rounded-lg border border-dashed p-6 text-center text-xs text-muted-foreground">
+                      Chưa có hội thoại nào trong phiên này.
+                    </div>
                   ) : (
                     history.map((item, idx) => (
-                      <div key={idx} className="rounded-md border bg-muted/30 p-2.5 text-xs">
+                      <div key={idx} className="rounded-lg border bg-card p-3 text-xs shadow-sm">
                         <div className="font-medium line-clamp-2">{item.question || "Truy vấn RAG"}</div>
-                        <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
+                        <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
                           <Badge tone={item.status === "verified" ? "success" : "secondary"}>{item.status || "ok"}</Badge>
                           <span>{item.created_at?.slice(0, 16).replace("T", " ") || ""}</span>
                         </div>
@@ -529,65 +635,167 @@ export default function App() {
 
           {/* TAB 2: DOCS & UPLOAD */}
           {tab === "docs" && (
-            <div className="grid gap-6 lg:grid-cols-2">
-              <Card>
-                <CardHeader>
-                  <CardTitle>Upload &amp; Nạp Tài liệu Đa định dạng</CardTitle>
-                  <CardDescription>Hỗ trợ TXT, PDF, DOCX, XLSX, MD, HTML, CSV và OCR PDF scan.</CardDescription>
+            <div className="grid gap-6 lg:grid-cols-12">
+              <Card className="lg:col-span-5">
+                <CardHeader className="border-b bg-muted/30">
+                  <CardTitle>Upload &amp; Nạp Tài liệu Mới</CardTitle>
+                  <CardDescription>Kéo thả hoặc chọn file TXT, PDF, DOCX, XLSX, MD, HTML, CSV.</CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-3">
-                  <Input type="file" onChange={(e) => setUploadFile(e.target.files?.[0] || null)} />
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="mb-1 block text-xs font-medium">Mức độ bảo mật</label>
-                      <select
-                        className="h-9 w-full rounded-md border bg-card px-3 text-sm"
-                        value={classification}
-                        onChange={(e) => setClassification(e.target.value)}
-                      >
-                        <option value="public">public</option>
-                        <option value="internal">internal</option>
-                        <option value="confidential">confidential</option>
-                        <option value="restricted">restricted</option>
-                      </select>
+                <CardContent className="space-y-4 pt-5">
+                  {/* Modern Drag & Drop Zone replacing ugly native file input */}
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    className="hidden"
+                    onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+                  />
+                  <div
+                    onClick={() => fileInputRef.current?.click()}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDragging(true);
+                    }}
+                    onDragLeave={() => setIsDragging(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setIsDragging(false);
+                      const f = e.dataTransfer.files?.[0];
+                      if (f) setUploadFile(f);
+                    }}
+                    className={`cursor-pointer rounded-xl border-2 border-dashed p-7 text-center transition-colors ${
+                      isDragging
+                        ? "border-primary bg-primary/10"
+                        : "border-border bg-muted/25 hover:border-primary/60 hover:bg-muted/50"
+                    }`}
+                  >
+                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
+                      <CloudUpload className="h-6 w-6" />
                     </div>
-                    <div className="flex flex-col justify-end gap-1.5 text-xs">
-                      <label className="flex items-center gap-2">
-                        <input type="checkbox" checked={enableOffice} onChange={(e) => setEnableOffice(e.target.checked)} />
-                        Cho phép PDF/DOCX/XLSX
-                      </label>
-                      <label className="flex items-center gap-2">
-                        <input type="checkbox" checked={enableOcr} onChange={(e) => setEnableOcr(e.target.checked)} />
-                        Bật OCR cho PDF scan
-                      </label>
+                    {uploadFile ? (
+                      <div className="mt-3 space-y-1">
+                        <div className="text-sm font-semibold text-primary">{uploadFile.name}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {(uploadFile.size / 1024).toFixed(1)} KB · Bấm để chọn tệp khác
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="mt-3 space-y-1">
+                        <div className="text-sm font-semibold">Bấm để chọn tệp hoặc kéo thả vào đây</div>
+                        <div className="text-xs text-muted-foreground">
+                          Hỗ trợ PDF, DOCX, XLSX, TXT, Markdown, HTML, CSV (tối đa 10 MB)
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Classification Pill Selector */}
+                  <div className="space-y-2">
+                    <label className="text-xs font-semibold text-muted-foreground">Mức độ phân loại bảo mật</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {CLASSIFICATIONS.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => setClassification(c.id)}
+                          className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                            classification === c.id
+                              ? "border-primary bg-primary/10 text-primary"
+                              : "border-border bg-card hover:bg-muted/40"
+                          }`}
+                        >
+                          <div className="text-xs font-semibold">{c.label}</div>
+                          <div className="text-[11px] text-muted-foreground">{c.desc}</div>
+                        </button>
+                      ))}
                     </div>
                   </div>
-                  <Button onClick={handleUpload} disabled={uploading}>
-                    <Upload className="h-4 w-4" /> {uploading ? "Đang nạp..." : "Upload & Nạp tri thức"}
+
+                  <div className="flex flex-wrap gap-4 rounded-lg border bg-muted/30 px-3 py-2.5 text-xs">
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input type="checkbox" checked={enableOffice} onChange={(e) => setEnableOffice(e.target.checked)} />
+                      Cho phép PDF/DOCX/XLSX
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input type="checkbox" checked={enableOcr} onChange={(e) => setEnableOcr(e.target.checked)} />
+                      Bật OCR cho PDF scan
+                    </label>
+                  </div>
+
+                  <Button className="w-full" size="lg" onClick={handleUpload} disabled={uploading}>
+                    <CloudUpload className="h-4 w-4" /> {uploading ? "Đang cắt chunk & tạo vector..." : "Upload & Nạp vào Kho Tri thức"}
                   </Button>
                 </CardContent>
               </Card>
 
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between space-y-0">
+              {/* Modern shadcn/ui Data Table for Authorized Documents */}
+              <Card className="lg:col-span-7">
+                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 border-b bg-muted/30">
                   <div>
-                    <CardTitle>Tài liệu được cấp quyền ({docs.length})</CardTitle>
+                    <CardTitle>Kho Tài liệu Được Cấp Quyền ({filteredDocs.length})</CardTitle>
                     <CardDescription>Tự động ẩn toàn bộ tài liệu vượt quyền RBAC/Tenant</CardDescription>
                   </div>
-                  <Button variant="outline" size="sm" onClick={loadDocs}>
-                    <RefreshCw className="h-3.5 w-3.5" />
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+                      <Input
+                        value={docSearch}
+                        onChange={(e) => setDocSearch(e.target.value)}
+                        placeholder="Tìm tên tài liệu..."
+                        className="h-8 w-44 pl-8 text-xs"
+                      />
+                    </div>
+                    <Button variant="outline" size="sm" onClick={loadDocs}>
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
                 </CardHeader>
-                <CardContent className="space-y-2 max-h-80 overflow-auto">
-                  {docs.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">Không có tài liệu nào trong phạm vi quyền hiện tại.</p>
+                <CardContent className="p-0">
+                  {filteredDocs.length === 0 ? (
+                    <div className="p-10 text-center">
+                      <FileCode2 className="mx-auto h-9 w-9 text-muted-foreground/40" />
+                      <p className="mt-2 text-sm font-medium">Chưa có tài liệu nào hiển thị</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Thử chuyển Hồ sơ Quyền ở góc dưới bên trái (ví dụ: Quản trị viên) hoặc tải lên tài liệu mới.
+                      </p>
+                    </div>
                   ) : (
-                    docs.map((d) => (
-                      <div key={d.id} className="flex items-center justify-between rounded-md border px-3 py-2 text-xs">
-                        <span className="font-medium truncate">{d.source_file}</span>
-                        <Badge tone="secondary">{d.classification}</Badge>
-                      </div>
-                    ))
+                    <div className="max-h-[420px] overflow-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="sticky top-0 border-b bg-muted/60 text-[11px] uppercase text-muted-foreground">
+                          <tr>
+                            <th className="px-4 py-2.5 font-semibold">Tên tệp tài liệu</th>
+                            <th className="px-4 py-2.5 font-semibold">Phân loại</th>
+                            <th className="px-4 py-2.5 font-semibold">Trạng thái</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y">
+                          {filteredDocs.map((d) => (
+                            <tr key={d.id} className="hover:bg-muted/40">
+                              <td className="px-4 py-3 font-medium">
+                                <div className="flex items-center gap-2">
+                                  <FileText className="h-3.5 w-3.5 shrink-0 text-primary" />
+                                  <span className="truncate max-w-[260px]">{d.source_file}</span>
+                                </div>
+                              </td>
+                              <td className="px-4 py-3">
+                                <Badge
+                                  tone={
+                                    d.classification === "restricted"
+                                      ? "error"
+                                      : d.classification === "confidential"
+                                        ? "warning"
+                                        : "secondary"
+                                  }
+                                >
+                                  {d.classification}
+                                </Badge>
+                              </td>
+                              <td className="px-4 py-3 text-muted-foreground">{d.status}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   )}
                 </CardContent>
               </Card>
@@ -598,11 +806,11 @@ export default function App() {
           {tab === "studio" && (
             <div className="grid gap-6 lg:grid-cols-2">
               <Card>
-                <CardHeader>
+                <CardHeader className="border-b bg-muted/30">
                   <CardTitle>Verified Document Studio</CardTitle>
-                  <CardDescription>Xuất báo cáo Word (.docx), Markdown có trích dẫn và Quiz đào tạo.</CardDescription>
+                  <CardDescription>Xuất báo cáo Word (.docx), Markdown có mục lục &amp; trích dẫn, hoặc Quiz đào tạo.</CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-3">
+                <CardContent className="space-y-3 pt-5">
                   <Input value={studioTopic} onChange={(e) => setStudioTopic(e.target.value)} placeholder="Nhập chủ đề (vd: nghỉ phép)" />
                   <div className="flex flex-wrap gap-2">
                     <Button
@@ -649,16 +857,16 @@ export default function App() {
                       Tạo Quiz Đào tạo
                     </Button>
                   </div>
-                  <pre className="max-h-60 overflow-auto rounded-md border bg-muted/60 p-3 text-xs whitespace-pre-wrap">{studioOut}</pre>
+                  <pre className="max-h-64 overflow-auto rounded-lg border bg-muted/50 p-3.5 text-xs whitespace-pre-wrap">{studioOut}</pre>
                 </CardContent>
               </Card>
 
               <Card>
-                <CardHeader>
+                <CardHeader className="border-b bg-muted/30">
                   <CardTitle>Agentic Workflows (Diff, Compliance &amp; HITL)</CardTitle>
                   <CardDescription>So sánh phiên bản, kiểm tra tuân thủ và phê duyệt tác vụ an toàn.</CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-3">
+                <CardContent className="space-y-3 pt-5">
                   <div className="grid grid-cols-2 gap-2">
                     <Textarea value={diffOld} onChange={(e) => setDiffOld(e.target.value)} />
                     <Textarea value={diffNew} onChange={(e) => setDiffNew(e.target.value)} />
@@ -747,7 +955,7 @@ export default function App() {
                       </Button>
                     )}
                   </div>
-                  <pre className="max-h-56 overflow-auto rounded-md border bg-muted/60 p-3 text-xs whitespace-pre-wrap">{workflowOut}</pre>
+                  <pre className="max-h-56 overflow-auto rounded-lg border bg-muted/50 p-3.5 text-xs whitespace-pre-wrap">{workflowOut}</pre>
                 </CardContent>
               </Card>
             </div>
@@ -756,13 +964,13 @@ export default function App() {
           {/* TAB 4: SECURITY & LLMOPS */}
           {tab === "security" && (
             <Card>
-              <CardHeader>
+              <CardHeader className="border-b bg-muted/30">
                 <CardTitle>Zero-Trust Security, Evaluation &amp; Scale Observability</CardTitle>
                 <CardDescription>
                   Chạy Automated Red-Teaming, xuất hồ sơ ISO/IEC 27001 &amp; 42001, xem Golden QA Eval và trạng thái Scale.
                 </CardDescription>
               </CardHeader>
-              <CardContent className="space-y-4">
+              <CardContent className="space-y-4 pt-5">
                 <div className="flex flex-wrap gap-2">
                   <Button
                     size="sm"
@@ -818,24 +1026,24 @@ export default function App() {
                     Trạng thái Scale
                   </Button>
                 </div>
-                <pre className="max-h-96 overflow-auto rounded-md border bg-muted/60 p-4 text-xs whitespace-pre-wrap">{secOut}</pre>
+                <pre className="max-h-96 overflow-auto rounded-lg border bg-muted/50 p-4 text-xs whitespace-pre-wrap">{secOut}</pre>
               </CardContent>
             </Card>
           )}
 
           {/* TAB 5: LOGIN */}
           {tab === "login" && (
-            <Card className="max-w-md">
-              <CardHeader>
+            <Card className="mx-auto max-w-md">
+              <CardHeader className="border-b bg-muted/30">
                 <CardTitle>Đăng nhập Doanh nghiệp (JWT)</CardTitle>
                 <CardDescription>Xác thực bằng tài khoản PostgreSQL để dùng JWT thay cho Demo RBAC.</CardDescription>
               </CardHeader>
-              <CardContent className="space-y-3">
+              <CardContent className="space-y-3 pt-5">
                 <Input value={loginTenant} onChange={(e) => setLoginTenant(e.target.value)} placeholder="Tenant slug (vd: abc-corp)" />
                 <Input type="email" value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} placeholder="Email doanh nghiệp" />
                 <Input type="password" value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} placeholder="Mật khẩu" />
-                <div className="flex gap-2">
-                  <Button onClick={handleLogin}>Đăng nhập</Button>
+                <div className="flex gap-2 pt-2">
+                  <Button className="flex-1" onClick={handleLogin}>Đăng nhập</Button>
                   <Button variant="outline" onClick={handleLogout}>Đăng xuất</Button>
                 </div>
               </CardContent>

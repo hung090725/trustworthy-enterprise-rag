@@ -22,6 +22,7 @@ from app.connectors.routes import router as connectors_router
 from app.core.config import settings
 from app.ecosystem.routes import router as ecosystem_router
 from app.mcp.routes import router as mcp_router
+from app.solutions.routes import router as solutions_router
 from app.studio.routes import router as studio_router
 from app.core.exceptions import DocumentIngestionError
 from app.core.metrics import metrics_collector
@@ -114,7 +115,7 @@ def create_app() -> FastAPI:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+        response.headers["Permissions-Policy"] = "geolocation=(), microphone=(self), camera=(self)"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'"
         )
@@ -240,6 +241,7 @@ def create_app() -> FastAPI:
     application.include_router(channels_router)
     application.include_router(mcp_router)
     application.include_router(studio_router)
+    application.include_router(solutions_router)
     application.include_router(ecosystem_router)
     return application
 

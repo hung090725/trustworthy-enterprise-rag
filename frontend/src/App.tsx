@@ -10,6 +10,7 @@ import {
   FileCode2,
   FileSpreadsheet,
   FileText,
+  Landmark,
   Lock,
   LogIn,
   MessageSquare,
@@ -21,9 +22,11 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  Store,
   UserCheck,
 } from "lucide-react";
 import { toast } from "sonner";
+import { CivicLegalPanel, HouseholdTaxPanel } from "@/components/SolutionsPanels";
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Textarea } from "@/components/ui/primitives";
 
 interface DemoProfile {
@@ -65,7 +68,7 @@ interface DocItem {
   char_count?: number;
 }
 
-type TabKey = "chat" | "docs" | "studio" | "security" | "login";
+type TabKey = "chat" | "docs" | "household" | "civic" | "studio" | "security" | "login";
 
 const PALETTES = [
   { id: "emerald", label: "Xanh Ngọc (Dịu mắt)", sidebar: "bg-emerald-950 text-emerald-50 border-emerald-900" },
@@ -450,6 +453,8 @@ export default function App() {
   const navItems: Array<{ id: TabKey; label: string; icon: React.ReactNode }> = [
     { id: "chat", label: "AI Chat & Trích dẫn", icon: <MessageSquare className="h-4 w-4" /> },
     { id: "docs", label: "Tài liệu & Upload", icon: <FileText className="h-4 w-4" /> },
+    { id: "household", label: "Hộ Kinh Doanh 2026", icon: <Store className="h-4 w-4" /> },
+    { id: "civic", label: "Hành chính & Pháp lý", icon: <Landmark className="h-4 w-4" /> },
     { id: "studio", label: "Studio & Workflows", icon: <Sparkles className="h-4 w-4" /> },
     { id: "security", label: "Bảo mật & LLMOps", icon: <ShieldCheck className="h-4 w-4" /> },
     { id: "login", label: "Đăng nhập JWT", icon: <LogIn className="h-4 w-4" /> },
@@ -929,6 +934,12 @@ export default function App() {
               </Card>
             </div>
           )}
+
+          {/* TAB 2B: GÓI 1 — HỘ KINH DOANH & THUẾ 2026 */}
+          {tab === "household" && <HouseholdTaxPanel authHeaders={authHeaders} />}
+
+          {/* TAB 2C: GÓI 2 — HÀNH CHÍNH CÔNG & PHÁP LÝ ĐỜI SỐNG */}
+          {tab === "civic" && <CivicLegalPanel authHeaders={authHeaders} />}
 
           {/* TAB 3: STUDIO & WORKFLOWS */}
           {tab === "studio" && (

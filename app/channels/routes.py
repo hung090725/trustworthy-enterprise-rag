@@ -44,6 +44,27 @@ async def channel_webhook_endpoint(
     if not question:
         raise DocumentReadError("Incoming channel message contains no text question.")
 
+    # Gói 1 Zalo OA Quick-Capture: allow household businesses to record sales/purchase receipts directly via Zalo
+    if ch == "zalo":
+        q_low = question.lower()
+        if any(k in q_low for k in ("ghi hóa đơn", "ghi hoa don", "bán ", "ban ", "mua ", "phiếu bán", "phieu ban")):
+            from app.solutions.household_tax import household_ledger_store, parse_invoice_from_text
+
+            entry = parse_invoice_from_text(question, tenant_id=user.tenant_id, source_channel="zalo_oa")
+            if entry.total_amount_vnd > 0:
+                household_ledger_store.add_entry(entry)
+                summary = household_ledger_store.summarize(user.tenant_id)
+                first_dl = summary["deadlines"][0]
+                reply = (
+                    f"✅ Đã ghi sổ {'Bán hàng' if entry.entry_type == 'ban_hang' else 'Mua hàng'} ({entry.invoice_no}):\n"
+                    f"• Mặt hàng: {entry.item_name}\n"
+                    f"• Ngày: {entry.invoice_date} | Số tiền: {entry.total_amount_vnd:,} VNĐ\n"
+                    f"• Doanh thu lũy kế 2026: {summary['total_revenue_vnd']:,} VNĐ "
+                    f"({summary['e_invoice_threshold_percent']}% ngưỡng 1 tỷ HĐĐT NĐ 70/2025)\n"
+                    f"⏰ Nhắc lịch: {first_dl['title']} — còn {first_dl['days_remaining']} ngày (hạn {first_dl['due_date']})."
+                )
+                return {"message": {"text": reply}, "recorded_entry": entry.to_dict()}
+
     result, _hits, _src = ask_question(
         question=question,
         top_k=3,

@@ -746,3 +746,28 @@ def update_tenant_billing_plan(
     _require_admin_if_auth_enabled(user, {"admin", "org_admin", "super_admin"})
     tenant_quota_manager.set_plan(user.tenant_id, payload.plan_name)
     return tenant_quota_manager.get_billing_summary(user.tenant_id)
+
+
+@router.get("/scale-status", summary="Inspect distributed scale topology (Valkey/Redis, Celery, MinIO S3, PgBouncer, Read Replica)")
+def get_scale_architecture_status(
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    from app.core.distributed_store import get_distributed_store
+    from app.ingestion.state_machine import IngestionJobManager
+    from app.tasks.celery_app import CELERY_AVAILABLE
+
+    _require_admin_if_auth_enabled(user, {"admin", "org_admin", "super_admin", "auditor"})
+    store = get_distributed_store()
+    redis_ok = store.ping() if settings.redis_url else False
+    queue_depth = IngestionJobManager.distributed_queue_depth() if (not settings.redis_url or redis_ok) else 0
+    return {
+        "queue_backend": settings.ingestion_queue_backend,
+        "celery_available": CELERY_AVAILABLE,
+        "object_storage_backend": settings.object_storage_backend,
+        "s3_bucket": settings.s3_bucket if settings.object_storage_backend == "s3" else None,
+        "redis_configured": bool(settings.redis_url),
+        "redis_reachable": redis_ok,
+        "distributed_queue_depth": queue_depth,
+        "pgbouncer_enabled": settings.db_use_pgbouncer,
+        "read_replica_configured": bool(settings.database_read_url),
+    }

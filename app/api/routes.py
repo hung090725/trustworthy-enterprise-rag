@@ -327,7 +327,7 @@ async def upload_and_ingest_document(
                         created_doc_id = str(d_obj.id)
             return created_doc_id, res.total_chunks
 
-        if settings.ingestion_queue_backend == "redis":
+        if settings.ingestion_queue_backend in {"redis", "celery"}:
             from app.ingestion.object_storage import get_object_storage
 
             object_key = f"uploads/{user.tenant_id}/{job.job_id}_{filename}"
@@ -336,24 +336,32 @@ async def upload_and_ingest_document(
                 raw_bytes,
                 content_type=file.content_type or "application/octet-stream",
             )
-            ingestion_job_manager.enqueue_distributed_task(
-                {
-                    "job_id": job.job_id,
-                    "object_key": object_key,
-                    "source_file": filename,
-                    "extension": extension,
-                    "tenant_id": user.tenant_id,
-                    "tenant_slug": tenant_slug,
-                    "user_id": user.user_id,
-                    "classification": clean_classification,
-                    "department": clean_dept,
-                    "chunk_size": resolved_size,
-                    "chunk_overlap": resolved_overlap,
-                    "chunk_strategy": chunk_strategy,
-                    "persist_to_db": persist_to_db,
-                    "enable_ocr": enable_ocr,
-                }
-            )
+            task_payload = {
+                "job_id": job.job_id,
+                "object_key": object_key,
+                "source_file": filename,
+                "extension": extension,
+                "tenant_id": user.tenant_id,
+                "tenant_slug": tenant_slug,
+                "user_id": user.user_id,
+                "classification": clean_classification,
+                "department": clean_dept,
+                "chunk_size": resolved_size,
+                "chunk_overlap": resolved_overlap,
+                "chunk_strategy": chunk_strategy,
+                "persist_to_db": persist_to_db,
+                "enable_ocr": enable_ocr,
+            }
+            if settings.ingestion_queue_backend == "celery":
+                from app.tasks.celery_app import CELERY_AVAILABLE
+                from app.tasks.ingestion import ingest_document_task
+
+                if CELERY_AVAILABLE:
+                    ingest_document_task.delay(task_payload)
+                else:
+                    ingestion_job_manager.enqueue_distributed_task(task_payload)
+            else:
+                ingestion_job_manager.enqueue_distributed_task(task_payload)
         else:
             ingestion_job_manager.submit_background(job.job_id, _bg_worker)
         return IngestResponse(

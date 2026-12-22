@@ -246,3 +246,37 @@ def test_tenant_cache_version_bump_invalidates_keys():
     )
     assert v2 > v1
     assert k1 != k2
+
+
+def test_celery_task_shim_executes_object_storage_payload(tmp_path, monkeypatch):
+    from app.ingestion import object_storage as obj_mod
+    from app.tasks.ingestion import ingest_document_task
+
+    storage = LocalObjectStorage(root_dir=tmp_path)
+    obj_key = storage.put_bytes("uploads/t-celery/guide.txt", "Tài liệu kiến trúc Celery + MinIO.".encode("utf-8"))
+    monkeypatch.setattr("app.ingestion.worker.get_object_storage", lambda: storage)
+
+    res = ingest_document_task.delay(
+        {
+            "job_id": "job-celery-1",
+            "object_key": obj_key,
+            "source_file": "guide.txt",
+            "extension": ".txt",
+            "tenant_id": "t-celery",
+            "persist_to_db": False,
+        }
+    )
+    assert res["status"] == "completed"
+    assert res["total_chunks"] >= 1
+
+
+def test_admin_scale_status_endpoint_reports_topology():
+    client = TestClient(app)
+    res = client.get("/api/v1/admin/scale-status", headers={"X-Demo-Role": "admin"})
+    assert res.status_code == 200
+    body = res.json()
+    assert "queue_backend" in body
+    assert "celery_available" in body
+    assert "object_storage_backend" in body
+    assert "pgbouncer_enabled" in body
+    assert "read_replica_configured" in body

@@ -83,3 +83,28 @@ def test_hardened_dockerfile_slsa_ci_helm_pss_restricted_and_airgapped_bundle():
 
     airgap = (ROOT / "deploy" / "airgapped" / "AIRGAPPED_ODC_BUNDLE.md").read_text(encoding="utf-8")
     assert "PaddleOCR-VL-1.6" in airgap and "TIKTOKEN_CACHE_DIR" in airgap
+
+
+def test_rfc7807_problem_details_idempotency_echo_and_150_multilingual_golden_set():
+    import json
+    from fastapi.testclient import TestClient
+    from main import app
+
+    client = TestClient(app)
+    res = client.post(
+        "/api/v1/rag/ask",
+        headers={"Idempotency-Key": "idem-rfc7807-check"},
+        json={"question": ""},
+    )
+    assert res.status_code == 422
+    assert res.headers.get("Idempotency-Key") == "idem-rfc7807-check"
+    body = res.json()
+    assert body["error_code"] == "VALIDATION_ERROR"
+    assert body["status"] == 422
+    assert body["title"] == "Validation Error"
+    assert body["instance"] == "/api/v1/rag/ask"
+
+    golden_150 = json.loads((ROOT / "data" / "eval" / "multilingual_golden_150.json").read_text(encoding="utf-8"))
+    assert len(golden_150) == 150
+    langs = {item.get("language") for item in golden_150 if "language" in item}
+    assert {"vi", "en", "ja"}.issubset(langs)

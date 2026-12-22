@@ -71,7 +71,7 @@ def create_app() -> FastAPI:
             allow_origins=allowed_origins,
             allow_credentials=False,
             allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-            allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-API-Key"],
+            allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-API-Key", "Idempotency-Key", "traceparent"],
         )
 
     @application.middleware("http")
@@ -112,6 +112,9 @@ def create_app() -> FastAPI:
 
         response.headers["X-Request-ID"] = request_id
         response.headers["X-Correlation-ID"] = correlation_id
+        idem_key = request.headers.get("Idempotency-Key", "").strip()
+        if idem_key and _SAFE_REQUEST_ID_RE.match(idem_key):
+            response.headers["Idempotency-Key"] = idem_key
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -124,13 +127,20 @@ def create_app() -> FastAPI:
         return response
 
     @application.exception_handler(DocumentIngestionError)
-    async def handle_ingestion_error(_request: Request, exc: DocumentIngestionError) -> JSONResponse:
+    async def handle_ingestion_error(request: Request, exc: DocumentIngestionError) -> JSONResponse:
         metrics_collector.record_error_code(exc.error_code)
-        body = ErrorResponse(error_code=exc.error_code, message=exc.message)
+        body = ErrorResponse(
+            error_code=exc.error_code,
+            message=exc.message,
+            type=f"https://trustworthy-rag.internal/errors/{exc.error_code.lower()}",
+            title=exc.error_code,
+            status=exc.status_code,
+            instance=str(request.url.path),
+        )
         return JSONResponse(status_code=exc.status_code, content=body.model_dump())
 
     @application.exception_handler(RequestValidationError)
-    async def handle_validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         metrics_collector.record_error_code("VALIDATION_ERROR")
         sanitized_errors = [
             {"loc": list(err.get("loc", [])), "msg": err.get("msg", ""), "type": err.get("type", "")}
@@ -140,6 +150,10 @@ def create_app() -> FastAPI:
             error_code="VALIDATION_ERROR",
             message="Invalid request payload or parameters.",
             detail=sanitized_errors,
+            type="https://trustworthy-rag.internal/errors/validation_error",
+            title="Validation Error",
+            status=422,
+            instance=str(request.url.path),
         )
         return JSONResponse(status_code=422, content=body.model_dump())
 
@@ -152,6 +166,10 @@ def create_app() -> FastAPI:
             error_code="INTERNAL_SERVER_ERROR",
             message="An unexpected internal error occurred.",
             detail=f"request_id={request_id}",
+            type="https://trustworthy-rag.internal/errors/internal_server_error",
+            title="Internal Server Error",
+            status=500,
+            instance=str(request.url.path),
         )
         return JSONResponse(status_code=500, content=body.model_dump())
 

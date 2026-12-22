@@ -82,8 +82,12 @@ class HealthResponse(BaseModel):
 
 
 class ErrorResponse(BaseModel):
-    """Standardized structured error response."""
+    """Standardized structured error response aligned with RFC 7807 ProblemDetails."""
 
     error_code: str
     message: str
     detail: str | list[dict] | None = None
+    type: str = "about:blank"
+    title: str | None = None
+    status: int | None = None
+    instance: str | None = None

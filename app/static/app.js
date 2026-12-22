@@ -964,4 +964,107 @@ document.addEventListener("DOMContentLoaded", () => {
     const res = await fetch("/api/v1/admin/scale-status", { headers: authHeaders() });
     out.textContent = JSON.stringify(await res.json(), null, 2);
   });
+
+  // ===== SHADCN/UI DARK/LIGHT THEME TOGGLE =====
+  const themeBtn = document.getElementById("themeToggleBtn");
+  const applyTheme = (mode) => {
+    document.documentElement.setAttribute("data-theme", mode);
+    localStorage.setItem("rag_ui_theme", mode);
+    if (themeBtn) themeBtn.textContent = mode === "dark" ? "☀️ Chế độ Sáng" : "🌙 Chế độ Tối";
+  };
+  applyTheme(localStorage.getItem("rag_ui_theme") || "light");
+  if (themeBtn) {
+    themeBtn.addEventListener("click", () => {
+      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      applyTheme(next);
+      showToast(next === "dark" ? "Đã bật Chế độ Tối (shadcn Zinc)" : "Đã bật Chế độ Sáng (shadcn Zinc)", "");
+    });
+  }
+
+  // ===== DRAGON LIGHT-RIBBON 60FPS CANVAS ENGINE =====
+  const canvas = document.getElementById("dragonCanvas");
+  if (canvas && canvas.getContext) {
+    const ctx = canvas.getContext("2d");
+    let w = (canvas.width = window.innerWidth);
+    let h = (canvas.height = window.innerHeight);
+    window.addEventListener("resize", () => {
+      w = canvas.width = window.innerWidth;
+      h = canvas.height = window.innerHeight;
+    });
+
+    const SEGMENTS = 34;
+    const pts = Array.from({ length: SEGMENTS }, (_, i) => ({ x: w * 0.2 - i * 8, y: h * 0.35 }));
+    let t = 0;
+    let boost = 0;
+    let pointerX = null;
+    let pointerY = null;
+
+    window.addEventListener("mousemove", (e) => {
+      pointerX = e.clientX;
+      pointerY = e.clientY;
+    });
+
+    const triggerDragonDash = () => {
+      boost = 1.0;
+    };
+    document.addEventListener("click", (e) => {
+      if (e.target instanceof Element && e.target.closest("button")) triggerDragonDash();
+    });
+
+    const animateDragon = () => {
+      ctx.clearRect(0, 0, w, h);
+      t += 0.022 + boost * 0.085;
+      boost *= 0.94;
+
+      // Flowing figure-8 + dragon swoop trajectory
+      const autoX = w * 0.55 + Math.cos(t * 0.9) * (w * 0.38);
+      const autoY = h * 0.45 + Math.sin(t * 1.65) * (h * 0.28) + Math.sin(t * 3.1) * 28;
+      const targetX = pointerX !== null ? autoX * 0.72 + pointerX * 0.28 : autoX;
+      const targetY = pointerY !== null ? autoY * 0.72 + pointerY * 0.28 : autoY;
+
+      pts[0].x += (targetX - pts[0].x) * (0.12 + boost * 0.14);
+      pts[0].y += (targetY - pts[0].y) * (0.12 + boost * 0.14);
+
+      for (let i = 1; i < SEGMENTS; i++) {
+        const prev = pts[i - 1];
+        const cur = pts[i];
+        const dx = prev.x - cur.x;
+        const dy = prev.y - cur.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        const segLen = 11 + boost * 4;
+        if (dist > segLen) {
+          cur.x = prev.x - (dx / dist) * segLen;
+          cur.y = prev.y - (dy / dist) * segLen;
+        }
+      }
+
+      const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (let i = 1; i < SEGMENTS; i++) {
+        const ratio = 1 - i / SEGMENTS;
+        const hue = (205 + i * 2.8 + t * 18) % 360;
+        ctx.beginPath();
+        ctx.moveTo(pts[i - 1].x, pts[i - 1].y);
+        ctx.lineTo(pts[i].x, pts[i].y);
+        ctx.strokeStyle = `hsla(${hue}, 92%, ${isDark ? 64 : 52}%, ${ratio * (isDark ? 0.55 : 0.34)})`;
+        ctx.lineWidth = Math.max(1.2, ratio * (11 + boost * 6));
+        ctx.shadowColor = `hsla(${hue}, 95%, 60%, ${ratio * 0.55})`;
+        ctx.shadowBlur = 14 * ratio;
+        ctx.stroke();
+      }
+      // Glowing dragon head spark
+      ctx.beginPath();
+      ctx.arc(pts[0].x, pts[0].y, 4.5 + boost * 3, 0, Math.PI * 2);
+      ctx.fillStyle = isDark ? "rgba(165, 243, 252, 0.9)" : "rgba(37, 99, 235, 0.65)";
+      ctx.shadowColor = "#38bdf8";
+      ctx.shadowBlur = 18;
+      ctx.fill();
+      ctx.restore();
+
+      requestAnimationFrame(animateDragon);
+    };
+    requestAnimationFrame(animateDragon);
+  }
 });

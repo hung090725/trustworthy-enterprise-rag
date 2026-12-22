@@ -4,27 +4,33 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Trustworthy Enterprise RAG Platform</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=shadcn-dragon-3" />
 </head>
 <body>
+  <canvas id="dragonCanvas" class="dragon-canvas" aria-hidden="true"></canvas>
   <div class="app-shell">
     <!-- SIDEBAR NAVIGATION -->
     <aside class="sidebar">
       <div>
         <div class="brand">
-          <div class="brand-title">Trustworthy RAG</div>
-          <div class="brand-sub">Enterprise Knowledge AI Platform</div>
+          <div class="brand-row">
+            <span class="brand-logo" aria-hidden="true">✦</span>
+            <div>
+              <div class="brand-title">Trustworthy RAG</div>
+              <div class="brand-sub">shadcn/ui · Enterprise AI Platform</div>
+            </div>
+          </div>
         </div>
 
         <nav class="tabs" id="mainNav" role="tablist" aria-label="Điều hướng nền tảng">
-          <button class="active" role="tab" aria-selected="true" data-tab="chat" data-help="Màn hình hỏi đáp AI theo bằng chứng, kiểm chứng trích dẫn nguyên văn và xem lịch sử hội thoại.">AI Chat &amp; Citation Viewer</button>
-          <button role="tab" aria-selected="false" data-tab="docs" data-help="Tải lên tài liệu mới (7 định dạng), tìm kiếm, phân trang và xem chi tiết từng chunk.">Tài liệu &amp; Upload</button>
-          <button role="tab" aria-selected="false" data-tab="dashboard" data-help="Theo dõi hiệu năng HTTP, Embedding, LLM, Circuit Breaker, lượng token và chi phí ước tính.">Dashboard &amp; Jobs</button>
-          <button role="tab" aria-selected="false" data-tab="eval" data-help="Chạy bộ kiểm chuẩn định lượng Golden QA để đo Recall, MRR, NDCG và Abstention.">Evaluation Dashboard</button>
-          <button id="navAdminBtn" role="tab" aria-selected="false" data-tab="admin" data-help="Quản trị người dùng, tổ chức, ma trận quyền RBAC, nhật ký kiểm toán và cấu hình an toàn.">Quản trị &amp; Audit</button>
-          <button role="tab" aria-selected="false" data-tab="studio" data-help="Trải nghiệm toàn bộ tính năng nâng cao: Tạo báo cáo DOCX, Quiz đào tạo, So sánh Diff Excel, Compliance Audit, Phê duyệt HITL và Quét Red-Team Zero-Trust.">Studio &amp; Tiện ích AI</button>
-          <button role="tab" aria-selected="false" data-tab="guide" data-help="Xem hướng dẫn sử dụng chi tiết từng chức năng và bảng mã lỗi hệ thống.">Hướng dẫn sử dụng</button>
-          <button role="tab" aria-selected="false" data-tab="login" data-help="Đăng nhập tài khoản doanh nghiệp bằng JWT hoặc đăng xuất thu hồi phiên hiện tại.">Đăng nhập / Phiên</button>
+          <button class="active" role="tab" aria-selected="true" data-tab="chat" data-help="Màn hình hỏi đáp AI theo bằng chứng, kiểm chứng trích dẫn nguyên văn và xem lịch sử hội thoại."><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>AI Chat &amp; Citation Viewer</span></button>
+          <button role="tab" aria-selected="false" data-tab="docs" data-help="Tải lên tài liệu mới (7 định dạng), tìm kiếm, phân trang và xem chi tiết từng chunk."><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg><span>Tài liệu &amp; Upload</span></button>
+          <button role="tab" aria-selected="false" data-tab="dashboard" data-help="Theo dõi hiệu năng HTTP, Embedding, LLM, Circuit Breaker, lượng token và chi phí ước tính."><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg><span>Dashboard &amp; Jobs</span></button>
+          <button role="tab" aria-selected="false" data-tab="eval" data-help="Chạy bộ kiểm chuẩn định lượng Golden QA để đo Recall, MRR, NDCG và Abstention."><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg><span>Evaluation Dashboard</span></button>
+          <button id="navAdminBtn" role="tab" aria-selected="false" data-tab="admin" data-help="Quản trị người dùng, tổ chức, ma trận quyền RBAC, nhật ký kiểm toán và cấu hình an toàn."><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>Quản trị &amp; Audit</span></button>
+          <button role="tab" aria-selected="false" data-tab="studio" data-help="Trải nghiệm toàn bộ tính năng nâng cao: Tạo báo cáo DOCX, Quiz đào tạo, So sánh Diff Excel, Compliance Audit, Phê duyệt HITL và Quét Red-Team Zero-Trust."><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg><span>Studio &amp; Tiện ích AI</span></button>
+          <button role="tab" aria-selected="false" data-tab="guide" data-help="Xem hướng dẫn sử dụng chi tiết từng chức năng và bảng mã lỗi hệ thống."><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span>Hướng dẫn sử dụng</span></button>
+          <button role="tab" aria-selected="false" data-tab="login" data-help="Đăng nhập tài khoản doanh nghiệp bằng JWT hoặc đăng xuất thu hồi phiên hiện tại."><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg><span>Đăng nhập / Phiên</span></button>
         </nav>
       </div>
 
@@ -46,6 +52,7 @@
           <span id="healthBadge" class="badge" data-help="Trạng thái kết nối thực tế tới Neon PostgreSQL 16 và extension pgvector (/health/ready).">Đang kiểm tra DB...</span>
           <span id="authBadge" class="badge info" data-help="Trạng thái xác thực hiện tại: Demo RBAC (header) hoặc JWT đã đăng nhập.">Chế độ Demo RBAC</span>
           <button id="quickGuideBtn" class="badge info" type="button" data-help="Bấm để mở ngay trang Hướng dẫn sử dụng đầy đủ.">Hướng dẫn</button>
+          <button id="themeToggleBtn" class="badge" type="button" data-help="Chuyển đổi giao diện Sáng / Tối chuẩn shadcn/ui.">🌙 Chế độ Tối</button>
           <a class="badge" href="/docs" target="_blank" rel="noopener" data-help="Mở tài liệu Swagger OpenAPI để test trực tiếp từng REST API endpoint.">Swagger (/docs)</a>
         </div>
       </header>
@@ -399,6 +406,6 @@
 
   <div id="smartTooltip" class="smart-tooltip" role="tooltip" aria-hidden="true"></div>
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=shadcn-dragon-3"></script>
 </body>
 </html>

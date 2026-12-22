@@ -25,8 +25,8 @@ def test_portal_ui_uses_strict_csp_external_js_and_xss_escaping() -> None:
     assert "script-src 'self' 'unsafe-inline'" not in csp
 
     html = resp.text
-    assert '<link rel="stylesheet" href="/static/styles.css" />' in html
-    assert '<script src="/static/app.js"></script>' in html
+    assert 'href="/static/styles.css' in html
+    assert 'src="/static/app.js' in html
     assert "onclick=" not in html
     assert 'role="tablist"' in html
     assert 'role="tab"' in html

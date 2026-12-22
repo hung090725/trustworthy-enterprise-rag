@@ -308,3 +308,59 @@ class ProjectFinOpsChargebackLedger:
 
 
 project_chargeback_ledger = ProjectFinOpsChargebackLedger()
+
+
+def calculate_enterprise_tco_roi(
+    *,
+    seats: int,
+    queries_per_engineer_month: int = 660,
+    hours_saved_per_sprint: float = 4.0,
+    sprints_per_year: int = 24,
+    fully_loaded_hourly_vnd: float = 263_270.0,
+    fx_vnd_per_usd: float = 25_400.0,
+    capex_vnd: float = 278_000_000.0,
+    unit_cost_per_1k_queries_usd: float = 1.3994,
+    infra_monthly_usd: float = 150.0,
+    sre_fte: float = 0.15,
+    sre_fully_loaded_monthly_usd: float = 1_824.4,
+) -> dict[str, float | int]:
+    """Full-Loaded TCO & Year-1 ROI Calculator (separating direct infra/API vs SRE/Ops FTE & CapEx).
+
+    Matches ITviec 2025-2026 VN engineering blended cost (46.34M VND/mo = $1,824/mo, 263,270 VND/hr),
+    FPT Token Factory standard list prices (no 50% promo), and 2026 SaaS ($20 / $40 seat) benchmarks.
+    """
+    monthly_queries = seats * queries_per_engineer_month
+    api_monthly_usd = (monthly_queries / 1000.0) * unit_cost_per_1k_queries_usd
+    direct_monthly_usd = round(api_monthly_usd + infra_monthly_usd, 1)
+    sre_monthly_usd = sre_fte * sre_fully_loaded_monthly_usd
+    full_loaded_monthly_usd = round(direct_monthly_usd + sre_monthly_usd, 1)
+
+    saas_20_monthly = seats * 20.0
+    saas_40_monthly = seats * 40.0
+    tco_savings_vs_20_pct = round(((saas_20_monthly - full_loaded_monthly_usd) / saas_20_monthly) * 100.0, 1)
+    tco_savings_vs_40_pct = round(((saas_40_monthly - full_loaded_monthly_usd) / saas_40_monthly) * 100.0, 1)
+
+    annual_hours_saved = round(seats * hours_saved_per_sprint * sprints_per_year, 1)
+    productivity_value_vnd = annual_hours_saved * fully_loaded_hourly_vnd
+    annual_opex_vnd = full_loaded_monthly_usd * 12.0 * fx_vnd_per_usd
+    net_benefit_year1_vnd = productivity_value_vnd - annual_opex_vnd - capex_vnd
+    total_year1_cost_vnd = annual_opex_vnd + capex_vnd
+    roi_year1_pct = round((net_benefit_year1_vnd / total_year1_cost_vnd) * 100.0, 1)
+    monthly_gross_gain_vnd = (productivity_value_vnd - annual_opex_vnd) / 12.0
+    payback_months = round(capex_vnd / monthly_gross_gain_vnd, 1) if monthly_gross_gain_vnd > 0 else 999.0
+
+    return {
+        "seats": seats,
+        "monthly_queries": monthly_queries,
+        "saas_20_monthly_usd": round(saas_20_monthly, 1),
+        "saas_40_monthly_usd": round(saas_40_monthly, 1),
+        "direct_monthly_usd": direct_monthly_usd,
+        "full_loaded_monthly_usd": full_loaded_monthly_usd,
+        "tco_savings_vs_20_pct": tco_savings_vs_20_pct,
+        "tco_savings_vs_40_pct": tco_savings_vs_40_pct,
+        "annual_hours_saved": annual_hours_saved,
+        "productivity_value_billion_vnd": round(productivity_value_vnd / 1e9, 2),
+        "net_benefit_year1_billion_vnd": round(net_benefit_year1_vnd / 1e9, 2),
+        "roi_year1_pct": roi_year1_pct,
+        "payback_months": payback_months,
+    }

@@ -34,7 +34,7 @@ class TestPhase13DevOpsAndEnvironments:
 
     def test_dockerfile_dockerignore_and_ci_security_hygiene(self) -> None:
         dockerfile = (_ROOT / "Dockerfile").read_text(encoding="utf-8")
-        assert "USER app" in dockerfile
+        assert "USER app" in dockerfile or "USER 10001:10001" in dockerfile
         assert "HEALTHCHECK" in dockerfile
         assert "--reload" not in dockerfile
 

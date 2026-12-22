@@ -10,19 +10,23 @@ FROM python:3.11-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    APP_ENV=production
+    APP_ENV=production \
+    HOME=/tmp \
+    TIKTOKEN_CACHE_DIR=/app/.tiktoken_cache
 
-# Run as an unprivileged user (never root)
-RUN groupadd --system app && useradd --system --gid app --no-create-home app
+# Hardened unprivileged non-root UID 10001 (compatible with readOnlyRootFilesystem: true & PSS Restricted)
+RUN groupadd --gid 10001 app && \
+    useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin app && \
+    mkdir -p /app/.tiktoken_cache && chown -R 10001:10001 /app/.tiktoken_cache
 
 WORKDIR /app
 COPY --from=builder /install /usr/local
-COPY app ./app
-COPY alembic ./alembic
-COPY alembic.ini main.py ./
-COPY data ./data
+COPY --chown=10001:10001 app ./app
+COPY --chown=10001:10001 alembic ./alembic
+COPY --chown=10001:10001 alembic.ini main.py ./
+COPY --chown=10001:10001 data ./data
 
-USER app
+USER 10001:10001
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

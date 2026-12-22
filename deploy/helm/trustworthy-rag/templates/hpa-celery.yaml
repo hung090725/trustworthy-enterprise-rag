@@ -1,0 +1,19 @@
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: trustworthy-rag-celery-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: trustworthy-rag-celery-worker
+  minReplicas: {{ .Values.celeryAutoscaling.minReplicas }}
+  maxReplicas: {{ .Values.celeryAutoscaling.maxReplicas }}
+  metrics:
+    - type: External
+      external:
+        metric:
+          name: celery_queue_length_q_ocr_heavy
+        target:
+          type: AverageValue
+          averageValue: "{{ .Values.celeryAutoscaling.queueLengthThreshold }}"

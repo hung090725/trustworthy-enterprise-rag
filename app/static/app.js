@@ -475,18 +475,28 @@ async function loadEvalHistory() {
 
 async function loadAdminPanels() {
   try {
-    const [uRes, rRes, oRes, aRes, sRes] = await Promise.all([
+    const [uRes, rRes, oRes, aRes, sRes, anRes] = await Promise.all([
       fetch("/api/v1/admin/users", { headers: authHeaders() }),
       fetch("/api/v1/admin/roles"),
       fetch("/api/v1/admin/organizations", { headers: authHeaders() }),
       fetch("/api/v1/admin/audit-logs", { headers: authHeaders() }),
       fetch("/api/v1/admin/settings", { headers: authHeaders() }),
+      fetch("/api/v1/admin/analytics", { headers: authHeaders() }),
     ]);
     const u = await uRes.json();
     const r = await rRes.json();
     const o = await oRes.json();
     const a = await aRes.json();
     const s = await sRes.json();
+    const an = await anRes.json();
+    const anBox = document.getElementById("analyticsBox");
+    if (anBox && anRes.ok) {
+      anBox.innerHTML = `
+        <div class="kpi"><div class="val">${escapeHtml(an.total_documents)} / ${escapeHtml(an.total_chunks)}</div><div class="lbl">Tài liệu / Chunks</div></div>
+        <div class="kpi"><div class="val">${escapeHtml(an.total_conversations)} / ${escapeHtml(an.total_messages)}</div><div class="lbl">Hội thoại / Trả lời</div></div>
+        <div class="kpi"><div class="val">${escapeHtml(an.helpful_feedback)} / ${escapeHtml(an.inaccurate_feedback)}</div><div class="lbl">Feedback (+ / -)</div></div>
+      `;
+    }
     document.getElementById("usersBox").innerHTML = uRes.ok
       ? (u.items || [])
           .map(
@@ -625,6 +635,13 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("logoutBtn").addEventListener("click", doLogout);
   const createUserBtn = document.getElementById("createUserBtn");
   if (createUserBtn) createUserBtn.addEventListener("click", createAdminUser);
+  const purgeBtn = document.getElementById("purgeBtn");
+  if (purgeBtn) purgeBtn.addEventListener("click", async () => {
+    try {
+      const res = await fetch("/api/v1/admin/retention/purge?retention_days=90", { method: "POST", headers: authHeaders() });
+      if (res.ok) loadAdminPanels();
+    } catch {}
+  });
   document.getElementById("quickGuideBtn").addEventListener("click", () => {
     const guideBtn = document.querySelector('#mainNav button[data-tab="guide"]');
     switchTab("guide", guideBtn);

@@ -21,6 +21,7 @@ from app.db.models import Tenant
 from app.db.repository import DocumentRepository
 from app.db.session import get_session_factory
 from app.evaluation.metrics import build_mock_corpus_candidates
+from app.rag.cache import rag_answer_cache
 from app.rag.evidence_first import EvidenceFirstResult, answer_with_evidence_verification
 from app.retrieval.hybrid import EvidenceCandidate, RetrievedEvidence, retrieve_authorized_hybrid
 from app.retrieval.reranker import LexicalPhraseReranker
@@ -244,8 +245,24 @@ def ask_question(
     use_db: bool = False,
     tenant_slug: str = "abc-corp",
     embedder: EmbeddingProvider | None = None,
+    use_cache: bool = False,
 ) -> tuple[EvidenceFirstResult, list[RetrievedEvidence], str]:
     """Retrieve only authorized evidence, then generate and verify atomic claims."""
+    cache_key = ""
+    if use_cache:
+        cache_key = rag_answer_cache.build_key(
+            tenant_id=tenant_slug if user.tenant_id == DEMO_TENANT_ID else user.tenant_id,
+            role=user.role,
+            department=user.department,
+            use_db=use_db,
+            top_k=top_k,
+            question=question,
+            llm_key=getattr(llm, "llm_model", type(llm).__name__),
+        )
+        cached = rag_answer_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
     query_embedding: list[float] | None = None
     active_candidates: list[EvidenceCandidate] | tuple[EvidenceCandidate, ...] = corpus
     data_source = "in_memory"
@@ -325,4 +342,6 @@ def ask_question(
         llm_output_tokens=out_tokens,
         estimated_cost_usd=cost_est.estimated_total_cost_usd,
     )
+    if use_cache and cache_key and result.status in {"verified", "partially_verified"}:
+        rag_answer_cache.set(cache_key, result=result, hits=hits, data_source=data_source)
     return result, hits, data_source

@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.exceptions import AuthorizationError, DocumentNotFoundError, DocumentReadError
 from app.core.security import VALID_ROLES, AuthenticatedUser, can_access_document, hash_password, require_roles
-from app.db.models import AuditLog, Document, DocumentAccessGrant, DocumentChunk, IngestionJob, Tenant, User
+from app.db.models import AuditLog, Citation, Conversation, Document, DocumentAccessGrant, DocumentChunk, Feedback, IngestionJob, Message, Tenant, User
 from app.db.session import get_session_factory
 from app.evaluation.metrics import build_mock_corpus_candidates
 from app.rag.service import DEMO_TENANT_ID, resolve_request_user
@@ -559,3 +559,91 @@ def get_system_settings(user: AuthenticatedUser = Depends(resolve_request_user))
         "auth_enabled": settings.auth_enabled,
         "database_configured": bool(settings.database_url),
     }
+
+
+@router.get("/analytics", summary="Return tenant-scoped RAG usage, feedback, and corpus analytics")
+def get_admin_analytics(user: AuthenticatedUser = Depends(resolve_request_user)) -> dict[str, object]:
+    _require_admin_if_auth_enabled(user, _AUDIT_ROLES)
+    if not settings.database_url:
+        return {
+            "total_documents": 0,
+            "total_chunks": 0,
+            "total_conversations": 0,
+            "total_messages": 0,
+            "helpful_feedback": 0,
+            "inaccurate_feedback": 0,
+        }
+    from sqlalchemy import func
+
+    SessionLocal = get_session_factory()
+    with SessionLocal() as session:
+        tenant = _resolve_db_tenant(session, user)
+        if tenant is None:
+            return {"total_documents": 0, "total_chunks": 0, "total_conversations": 0, "total_messages": 0, "helpful_feedback": 0, "inaccurate_feedback": 0}
+        tid = tenant.id
+        docs_count = session.execute(select(func.count()).select_from(Document).where(Document.tenant_id == tid, Document.deleted_at.is_(None))).scalar() or 0
+        chunks_count = session.execute(select(func.count()).select_from(DocumentChunk).where(DocumentChunk.tenant_id == tid)).scalar() or 0
+        convs_count = session.execute(select(func.count()).select_from(Conversation).where(Conversation.tenant_id == tid)).scalar() or 0
+        msgs_count = session.execute(select(func.count()).select_from(Message).where(Message.tenant_id == tid, Message.role == "assistant")).scalar() or 0
+        helpful = session.execute(select(func.count()).select_from(Feedback).where(Feedback.tenant_id == tid, Feedback.rating == 1)).scalar() or 0
+        inaccurate = session.execute(select(func.count()).select_from(Feedback).where(Feedback.tenant_id == tid, Feedback.rating == -1)).scalar() or 0
+        return {
+            "total_documents": int(docs_count),
+            "total_chunks": int(chunks_count),
+            "total_conversations": int(convs_count),
+            "total_messages": int(msgs_count),
+            "helpful_feedback": int(helpful),
+            "inaccurate_feedback": int(inaccurate),
+        }
+
+
+@router.post("/retention/purge", summary="Purge expired security tokens and soft-deleted records beyond retention window")
+def purge_expired_data(
+    retention_days: int = Query(default=90, ge=1, le=3650),
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    _require_admin_if_auth_enabled(user, _ADMIN_ONLY_ROLES)
+    if not settings.database_url:
+        return {"status": "skipped_no_db", "purged": {}}
+    from datetime import datetime, timedelta, timezone
+    import time as _time
+    from sqlalchemy import delete, text
+
+    SessionLocal = get_session_factory()
+    now_epoch = int(_time.time())
+    cutoff_dt = datetime.now(timezone.utc) - timedelta(days=retention_days)
+    with SessionLocal() as session:
+        tenant = _resolve_db_tenant(session, user)
+        if tenant is None:
+            return {"status": "tenant_not_found", "purged": {}}
+        purged_docs = session.execute(
+            delete(Document).where(
+                Document.tenant_id == tenant.id,
+                Document.deleted_at.is_not(None),
+                Document.deleted_at < cutoff_dt,
+            )
+        ).rowcount or 0
+        purged_sessions = 0
+        try:
+            purged_sessions = session.execute(
+                text("DELETE FROM auth_sessions WHERE tenant_id = :tid AND expires_at <= :now"),
+                {"tid": str(tenant.id), "now": now_epoch},
+            ).rowcount or 0
+        except Exception:
+            pass
+        session.add(
+            AuditLog(
+                tenant_id=tenant.id,
+                action="admin_retention_purge",
+                resource_type="retention",
+                resource_id=str(retention_days),
+                outcome="allow",
+                request_id="admin-api",
+            )
+        )
+        session.commit()
+        return {
+            "status": "completed",
+            "retention_days": retention_days,
+            "purged": {"soft_deleted_documents": purged_docs, "expired_sessions": purged_sessions},
+        }

@@ -158,6 +158,7 @@ def ask_endpoint(
         llm=llm,
         use_db=payload.use_db,
         tenant_slug=payload.tenant_slug,
+        use_cache=True,
     )
     conv_id: str | None = None
     msg_id: str | None = None

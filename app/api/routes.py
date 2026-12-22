@@ -210,6 +210,9 @@ def delete_document_endpoint(
         if not deleted:
             raise DocumentNotFoundError("Document not found in your organization.")
         session.commit()
+    from app.rag.cache import rag_answer_cache
+
+    rag_answer_cache.invalidate_all()
     return {"status": "deleted", "document_id": str(parsed_id)}
 
 
@@ -419,6 +422,9 @@ async def upload_and_ingest_document(
             session.commit()
             persisted = True
             doc_id = str(doc.id)
+            from app.rag.cache import rag_answer_cache
+
+            rag_answer_cache.invalidate_all()
 
     return _to_ingest_response(
         result,

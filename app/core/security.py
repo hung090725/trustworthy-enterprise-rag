@@ -53,6 +53,8 @@ class AuthenticatedUser:
     email: str | None = None
     jti: str | None = field(default=None, compare=False)
     exp: int | None = field(default=None, compare=False)
+    mfa_verified: bool = True
+    project_tags: tuple[str, ...] = ()
 
 
 class TokenRevocationStore:
@@ -900,10 +902,18 @@ def can_access_document(
     document_department: str | None = None,
     grants: Iterable[tuple[str, str, str]] = (),
     required_permission: str = "read",
+    require_mfa_for_restricted: bool = True,
+    required_project_tag: str | None = None,
 ) -> bool:
-    """Fail-closed RBAC + tenant-isolation check for a single document."""
+    """Fail-closed RBAC + ABAC + tenant-isolation check for a single document."""
     # 1. Hard tenant boundary — even super_admin/admin cannot cross tenants.
     if user.tenant_id != document_tenant_id:
+        return False
+
+    # 1b. ABAC attribute checks: restricted docs require MFA; project-tagged docs require matching project tag.
+    if require_mfa_for_restricted and document_classification == "restricted" and not user.mfa_verified:
+        return False
+    if required_project_tag and required_project_tag not in user.project_tags and user.role not in _TENANT_ADMIN_ROLES:
         return False
 
     # 2. Tenant admins have full access inside their own tenant.

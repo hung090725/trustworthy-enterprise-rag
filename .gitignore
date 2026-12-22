@@ -15,9 +15,11 @@ ENV/
 .env.*
 !.env.example
 
-# Database backups & local submission staging
+# Database backups & local academic submission staging (kept locally, excluded from production Git branch)
 backups/
 HungNV279_Nop_Tuan2/
+reports/
+Tuan1_BaiTap*
 *.zip
 
 # IDE & OS & Office temp locks

@@ -1,0 +1,14 @@
+# Code Ownership & Mandatory Review Matrix
+# Critical security, database, and AI guardrail paths require explicit Tech Lead / Security review.
+
+*                               @hung090725
+/app/core/security.py           @hung090725
+/app/core/pii.py                @hung090725
+/app/mcp/                       @hung090725
+/app/db/                        @hung090725
+/alembic/                       @hung090725
+/app/rag/evidence_first.py      @hung090725
+/app/rag/guardrails.py          @hung090725
+/.github/workflows/             @hung090725
+/pyproject.toml                 @hung090725
+/SECURITY.md                    @hung090725

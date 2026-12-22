@@ -1,0 +1,80 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trustworthy-enterprise-rag"
+version = "0.5.0"
+description = "Trustworthy Enterprise Knowledge AI Platform with Evidence-First Citations, PostgreSQL pgvector FORCE RLS, Proxy DLP, and Zero-Trust MCP Gateway."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Proprietary / Internal Enterprise" }
+dependencies = [
+    "fastapi==0.163.2",
+    "uvicorn==0.54.0",
+    "pydantic==2.14.2",
+    "python-dotenv==1.2.4",
+    "python-multipart==0.0.33",
+    "httpx==0.28.1",
+    "sqlalchemy==2.1.10",
+    "alembic==1.20.1",
+    "psycopg[binary]==3.3.10",
+    "pgvector==0.5.1",
+    "PyJWT==2.15.1",
+    "google-genai>=2.34.0",
+    "pypdf==7.4.2",
+    "python-docx==1.2.0",
+    "openpyxl==3.1.5",
+]
+
+[project.optional-dependencies]
+scale = [
+    "celery>=5.4.0",
+    "redis>=5.2.0",
+    "boto3>=1.35.0",
+]
+ocr = [
+    "pillow>=10.4.0",
+    "pytesseract>=0.3.13",
+]
+eval = [
+    "pytest==9.2.0",
+]
+dev = [
+    "pytest==9.2.0",
+    "ruff>=0.8.0",
+    "mypy>=1.13.0",
+    "pre-commit>=4.0.0",
+    "pip-audit>=2.7.3",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+exclude = [
+    ".git",
+    ".venv",
+    "venv",
+    "node_modules",
+    "alembic/versions",
+    "HungNV279_Nop_Tuan2",
+    "reports",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "S"]
+ignore = ["E501", "S101", "S105", "S106"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+warn_unused_ignores = true
+exclude = ["HungNV279_Nop_Tuan2", "reports", "alembic/versions"]

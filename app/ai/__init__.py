@@ -14,6 +14,7 @@ from app.ai.factory import (
     create_llm_provider,
 )
 from app.ai.gemini_client import GeminiClient, GeminiClientError
+from app.ai.openai_compatible_client import OpenAICompatibleClient, OpenAICompatibleClientError
 from app.ai.ollama_client import (
     AIProviderError,
     EmbeddingProvider,
@@ -33,6 +34,8 @@ __all__ = [
     "LLMProvider",
     "OllamaClient",
     "OllamaClientError",
+    "OpenAICompatibleClient",
+    "OpenAICompatibleClientError",
     "ReembeddingReport",
     "SlidingWindowRateLimiter",
     "create_embedding_provider",

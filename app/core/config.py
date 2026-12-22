@@ -91,6 +91,13 @@ class Settings:
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_embedding_model: str = "nomic-embed-text"
     ollama_llm_model: str = "qwen2.5:7b"
+    # Any provider exposing the OpenAI-compatible /embeddings and /chat/completions APIs
+    openai_compatible_base_url: str = "http://127.0.0.1:1234/v1"
+    openai_compatible_api_key: str = ""
+    openai_compatible_embedding_model: str = "text-embedding-model"
+    openai_compatible_llm_model: str = "chat-model"
+    openai_compatible_max_retries: int = 2
+    openai_compatible_retry_base_delay: float = 0.5
 
 
 _VALID_APP_ENVS: frozenset[str] = frozenset({"development", "testing", "staging", "production"})
@@ -132,8 +139,11 @@ def _validate_settings(
         raise ValueError(f"DB_POOL_TIMEOUT must be > 0, got: {db_pool_timeout}")
     if embedding_dimension <= 0:
         raise ValueError(f"EMBEDDING_DIMENSION must be > 0, got: {embedding_dimension}")
-    if ai_provider not in {"gemini", "ollama"}:
-        raise ValueError(f"AI_PROVIDER must be 'gemini' or 'ollama', got: {ai_provider!r}")
+    if ai_provider not in {"gemini", "ollama", "openai_compatible"}:
+        raise ValueError(
+            "AI_PROVIDER must be 'gemini', 'ollama', or 'openai_compatible', "
+            f"got: {ai_provider!r}"
+        )
     if gemini_max_retries < 0:
         raise ValueError(f"GEMINI_MAX_RETRIES must be >= 0, got: {gemini_max_retries}")
     if jwt_access_token_expire_minutes <= 0:
@@ -173,6 +183,7 @@ def get_settings() -> Settings:
     raw_provider = os.getenv("AI_PROVIDER") or os.getenv("EMBEDDING_PROVIDER") or "gemini"
     ai_provider = raw_provider.strip().lower()
     gemini_max_retries = _parse_int_env("GEMINI_MAX_RETRIES", 3)
+    openai_compatible_max_retries = _parse_int_env("OPENAI_COMPAT_MAX_RETRIES", 2)
     raw_delay = os.getenv("GEMINI_RETRY_BASE_DELAY", "1.0").strip()
     try:
         gemini_retry_base_delay = float(raw_delay) if raw_delay else 1.0
@@ -180,6 +191,15 @@ def get_settings() -> Settings:
         raise ValueError(f"GEMINI_RETRY_BASE_DELAY must be a number, got: {raw_delay!r}") from exc
     if gemini_retry_base_delay < 0:
         raise ValueError("GEMINI_RETRY_BASE_DELAY must be >= 0.")
+    openai_compatible_retry_base_delay_raw = os.getenv("OPENAI_COMPAT_RETRY_BASE_DELAY", "0.5").strip()
+    try:
+        openai_compatible_retry_base_delay = (
+            float(openai_compatible_retry_base_delay_raw) if openai_compatible_retry_base_delay_raw else 0.5
+        )
+    except ValueError as exc:
+        raise ValueError("OPENAI_COMPAT_RETRY_BASE_DELAY must be a number.") from exc
+    if openai_compatible_max_retries < 0 or openai_compatible_retry_base_delay < 0:
+        raise ValueError("OpenAI-compatible retry settings must be >= 0.")
 
     app_env = os.getenv("APP_ENV", "development").strip().lower() or "development"
     _validate_settings(
@@ -229,6 +249,18 @@ def get_settings() -> Settings:
         ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/"),
         ollama_embedding_model=os.getenv("OLLAMA_EMBEDDING_MODEL", "nomic-embed-text"),
         ollama_llm_model=os.getenv("OLLAMA_LLM_MODEL", "qwen2.5:7b"),
+        openai_compatible_base_url=os.getenv(
+            "OPENAI_COMPAT_BASE_URL", "http://127.0.0.1:1234/v1"
+        ).strip().rstrip("/"),
+        openai_compatible_api_key=os.getenv("OPENAI_COMPAT_API_KEY", "").strip(),
+        openai_compatible_embedding_model=os.getenv(
+            "OPENAI_COMPAT_EMBEDDING_MODEL", "text-embedding-model"
+        ).strip(),
+        openai_compatible_llm_model=os.getenv(
+            "OPENAI_COMPAT_LLM_MODEL", "chat-model"
+        ).strip(),
+        openai_compatible_max_retries=openai_compatible_max_retries,
+        openai_compatible_retry_base_delay=openai_compatible_retry_base_delay,
     )
 
 

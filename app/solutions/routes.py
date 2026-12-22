@@ -11,6 +11,7 @@ from app.ai.llm_router import route_llm_4tier
 from app.core.exceptions import DocumentReadError
 from app.core.feature_flags import feature_flags
 from app.core.security import AuthenticatedUser
+from app.core.verticals import get_vertical_profile, list_vertical_profiles
 from app.rag.service import resolve_request_user
 from app.solutions.civic_legal import (
     CIVIC_FORM_TEMPLATES,
@@ -612,3 +613,20 @@ def fpt_internal_ops_ask(
     _user: AuthenticatedUser = Depends(resolve_request_user),
 ) -> dict[str, object]:
     return query_internal_ops_standards(payload.question)
+
+
+@router.get("/verticals", summary="Trục B: List all configured Enterprise (5 FPT sectors) & Vietnam Community Vertical Profiles")
+def list_axis_b_verticals(
+    axis: str | None = Query(default=None, description="Filter by 'axis_b_enterprise', 'axis_b_community', or 'core'"),
+) -> dict[str, object]:
+    profiles = list_vertical_profiles(axis=axis)
+    return {
+        "total": len(profiles),
+        "axis_filter": axis or "all",
+        "verticals": profiles,
+    }
+
+
+@router.get("/verticals/{vertical_id}", summary="Trục B: Get single Industry or Community Vertical Profile configuration")
+def get_axis_b_vertical(vertical_id: str) -> dict[str, object]:
+    return get_vertical_profile(vertical_id).to_dict()

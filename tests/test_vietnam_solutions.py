@@ -419,3 +419,18 @@ def test_fpt_suite_axis_a_spec_testcases_impact_odc_isolation_mcp_and_ops():
     # A4: Internal Operations iKhiến (ISO 27001 / 42001 / CMMI L5)
     r_ops = client.post("/api/v1/solutions/fpt/ops/ask", json={"question": "ISO 27001 ISO 42001 CMMI Level 5"})
     assert r_ops.status_code == 200 and "ISO/IEC 42001" in r_ops.json()["answer"]
+
+    # Axis B: Verify all 5 FPT Software Enterprise Verticals + 3 Vietnam Community Suites in app/core/verticals.py
+    r_ent = client.get("/api/v1/solutions/verticals?axis=axis_b_enterprise")
+    assert r_ent.status_code == 200
+    ent_ids = {v["vertical_id"] for v in r_ent.json()["verticals"]}
+    assert ent_ids == {"bfsi", "healthcare", "manufacturing", "automotive", "energy"}
+
+    r_com = client.get("/api/v1/solutions/verticals?axis=axis_b_community")
+    assert r_com.status_code == 200
+    com_ids = {v["vertical_id"] for v in r_com.json()["verticals"]}
+    assert com_ids == {"vn_household_tax", "vn_civic_legal_2tier", "vn_personal_vault"}
+
+    # Healthcare & Personal Vault must enforce mandatory medical disclaimer
+    r_hc = client.get("/api/v1/solutions/verticals/healthcare")
+    assert r_hc.status_code == 200 and "bác sĩ" in (r_hc.json()["mandatory_disclaimer"] or "").lower()

@@ -21,7 +21,19 @@ interface AuthHeaderFn {
 }
 
 export function FptSuitePanel({ authHeaders }: { authHeaders: AuthHeaderFn }) {
-  const [subTab, setSubTab] = useState<"spec" | "odc" | "mcp" | "ops">("spec");
+  const [subTab, setSubTab] = useState<"spec" | "odc" | "mcp" | "ops" | "verticals">("spec");
+  const [verticals, setVerticals] = useState<
+    Array<{
+      vertical_id: string;
+      display_name: string;
+      description: string;
+      axis: string;
+      compliance_standards: string[];
+      delivery_channels: string[];
+      guidance_banner: string;
+      mandatory_disclaimer?: string | null;
+    }>
+  >([]);
 
   // A1: Spec & Test Case
   const [specName, setSpecName] = useState("画面仕様書_Login_v2.0.xlsx");
@@ -52,6 +64,12 @@ export function FptSuitePanel({ authHeaders }: { authHeaders: AuthHeaderFn }) {
       fetch("/api/v1/solutions/fpt/mcp/ide-config", { headers: authHeaders() })
         .then((r) => r.json())
         .then((d) => setIdeConfigJson(JSON.stringify(d, null, 2)))
+        .catch(() => {});
+    }
+    if (subTab === "verticals" && verticals.length === 0) {
+      fetch("/api/v1/solutions/verticals")
+        .then((r) => r.json())
+        .then((d) => setVerticals(d.verticals || []))
         .catch(() => {});
     }
   }, [subTab]);
@@ -101,6 +119,9 @@ export function FptSuitePanel({ authHeaders }: { authHeaders: AuthHeaderFn }) {
             </Button>
             <Button size="sm" variant={subTab === "ops" ? "default" : "secondary"} onClick={() => setSubTab("ops")}>
               A4. Vận hành iKhiến
+            </Button>
+            <Button size="sm" variant={subTab === "verticals" ? "default" : "secondary"} onClick={() => setSubTab("verticals")}>
+              Trục B: 5 Ngành &amp; Cộng đồng
             </Button>
           </div>
         </CardContent>
@@ -385,6 +406,64 @@ export function FptSuitePanel({ authHeaders }: { authHeaders: AuthHeaderFn }) {
             {opsOut && <div className="whitespace-pre-wrap rounded-lg border bg-muted/30 p-3.5 text-xs leading-relaxed">{opsOut}</div>}
           </CardContent>
         </Card>
+      )}
+
+      {/* TRỤC B: 5 NGÀNH TRỌNG TÂM FPT SOFTWARE & 3 GÓI CỘNG ĐỒNG ZALO OA / OLLAMA */}
+      {subTab === "verticals" && (
+        <div className="space-y-5">
+          <Card>
+            <CardHeader className="border-b bg-muted/30 py-3">
+              <CardTitle className="text-sm">Trục B1 — 5 Ngành Trọng tâm FPT Software (Dùng chung 1 Lõi Zero-Trust)</CardTitle>
+              <CardDescription className="text-xs">
+                Cấu hình tập trung tại <code>app/core/verticals.py</code>: BFSI · Y tế · Sản xuất · Ô tô · Năng lượng.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-3 pt-4 md:grid-cols-2 lg:grid-cols-3">
+              {verticals
+                .filter((v) => v.axis === "axis_b_enterprise")
+                .map((v) => (
+                  <div key={v.vertical_id} className="rounded-xl border bg-card p-3.5 text-xs space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-primary">{v.display_name}</span>
+                      <Badge tone="secondary">{v.vertical_id.toUpperCase()}</Badge>
+                    </div>
+                    <p className="text-muted-foreground leading-relaxed">{v.description}</p>
+                    <div className="flex flex-wrap gap-1">
+                      {v.compliance_standards.map((std) => (
+                        <Badge key={std} tone="success">{std}</Badge>
+                      ))}
+                    </div>
+                    <div className="rounded bg-muted/40 p-2 text-[11px] text-muted-foreground">{v.guidance_banner}</div>
+                  </div>
+                ))}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="border-b bg-muted/30 py-3">
+              <CardTitle className="text-sm">Trục B2 — Gói Phục vụ Cộng đồng Việt Nam (Zalo OA 78,3M MAU &amp; Ollama Local)</CardTitle>
+              <CardDescription className="text-xs">
+                Hộ kinh doanh 2026 · Hành chính 2 cấp (giảm lỗi thời 35,7–61,4% xuống 1,6–16,6%) · Tủ hồ sơ gia đình Ollama 4B/9B.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-3 pt-4 md:grid-cols-3">
+              {verticals
+                .filter((v) => v.axis === "axis_b_community")
+                .map((v) => (
+                  <div key={v.vertical_id} className="rounded-xl border border-emerald-500/30 bg-emerald-50/30 dark:bg-emerald-950/20 p-3.5 text-xs space-y-2">
+                    <div className="font-bold text-emerald-700 dark:text-emerald-400">{v.display_name}</div>
+                    <p className="text-muted-foreground leading-relaxed">{v.description}</p>
+                    <div className="flex flex-wrap gap-1">
+                      {v.delivery_channels.map((ch) => (
+                        <Badge key={ch} tone="secondary">{ch}</Badge>
+                      ))}
+                    </div>
+                    <div className="rounded bg-card p-2 text-[11px] text-muted-foreground border">{v.guidance_banner}</div>
+                  </div>
+                ))}
+            </CardContent>
+          </Card>
+        </div>
       )}
     </div>
   );

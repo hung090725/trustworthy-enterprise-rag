@@ -41,11 +41,15 @@ class IngestionIdempotencyAndDlqStore:
         explicit = str(payload.get("idempotency_key", "")).strip()
         if explicit:
             return explicit
+        job_id = str(payload.get("job_id", "")).strip()
+        content_sha = str(payload.get("file_hash_sha256", "")).strip()
+        if job_id and content_sha:
+            return f"{job_id}:{content_sha}"
         canonical = json.dumps(
             {
                 "tenant_id": payload.get("tenant_id", ""),
                 "object_key": payload.get("object_key", ""),
-                "file_hash_sha256": payload.get("file_hash_sha256", ""),
+                "file_hash_sha256": content_sha,
                 "filename": payload.get("filename", ""),
             },
             sort_keys=True,

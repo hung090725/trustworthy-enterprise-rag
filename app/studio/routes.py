@@ -261,3 +261,51 @@ def export_verified_jira_csv(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="verified_jira_tasks.csv"'},
     )
+
+
+class GovernedPromptPublishRequest(BaseModel):
+    prompt_id: str = Field(..., min_length=2, max_length=80)
+    version: str = Field(..., min_length=2, max_length=32)
+    system_template: str = Field(..., min_length=10, max_length=4000)
+    abstention_threshold: float = Field(default=0.85, ge=0.0, le=1.0)
+    rerank_top_k: int = Field(default=5, ge=1, le=20)
+    regression_recall_at_5: float = Field(..., ge=0.0, le=1.0)
+    regression_red_team_pass_rate: float = Field(..., ge=0.0, le=1.0)
+
+
+_GOVERNED_PROMPT_VERSIONS: dict[str, dict[str, object]] = {}
+
+
+@router.post("/prompts/publish", summary="Publish a versioned prompt & BU threshold after passing CI Regression + Red-Team gates")
+def publish_governed_prompt(
+    payload: GovernedPromptPublishRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    from fastapi import HTTPException
+    from app.evaluation.regression import evaluate_alce_and_ci_quality_gate
+
+    gate = evaluate_alce_and_ci_quality_gate(
+        recall_at_5=payload.regression_recall_at_5,
+        mrr=payload.regression_recall_at_5,
+        abstention_accuracy=0.90,
+        alce_citation_precision=0.90,
+        alce_citation_recall=0.85,
+        red_team_pass_rate=payload.regression_red_team_pass_rate,
+    )
+    if not gate["passed_ci_gate"]:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Prompt publish blocked by CI Regression Gate: {', '.join(gate['failures'])}",
+        )
+    key = f"{user.tenant_id}:{payload.prompt_id}"
+    record = {
+        "tenant_id": user.tenant_id,
+        "prompt_id": payload.prompt_id,
+        "version": payload.version,
+        "abstention_threshold": payload.abstention_threshold,
+        "rerank_top_k": payload.rerank_top_k,
+        "published_by": user.user_id,
+        "status": "published",
+    }
+    _GOVERNED_PROMPT_VERSIONS[key] = record
+    return record

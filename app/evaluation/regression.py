@@ -20,11 +20,13 @@ from app.retrieval.hybrid import retrieve_authorized_hybrid
 
 @dataclass(frozen=True)
 class RegressionThresholds:
-    """Minimum acceptable quantitative quality gates for retrieval-stage regression."""
+    """Minimum acceptable quantitative quality gates for retrieval, ALCE citation, and abstention."""
 
     min_recall_at_k: float = 0.70
     min_mrr: float = 0.70
     min_abstention_accuracy: float = 0.80
+    min_alce_citation_precision: float = 0.85
+    min_alce_citation_recall: float = 0.80
 
 
 @dataclass(frozen=True)
@@ -128,3 +130,30 @@ def run_regression_suite(
         avg_latency_ms=avg_lat,
         passed_gate=passed,
     )
+
+
+def evaluate_alce_and_ci_quality_gate(
+    *,
+    recall_at_5: float,
+    mrr: float,
+    abstention_accuracy: float,
+    alce_citation_precision: float,
+    alce_citation_recall: float,
+    red_team_pass_rate: float,
+    thresholds: RegressionThresholds = RegressionThresholds(),
+) -> dict[str, object]:
+    """Automated LLMOps PR CI Gate combining Retrieval, ALCE Citation, Abstention, and Red Team >= 95%."""
+    failures: list[str] = []
+    if recall_at_5 < thresholds.min_recall_at_k:
+        failures.append(f"recall@5={recall_at_5:.4f} < {thresholds.min_recall_at_k:.4f}")
+    if mrr < thresholds.min_mrr:
+        failures.append(f"mrr={mrr:.4f} < {thresholds.min_mrr:.4f}")
+    if abstention_accuracy < thresholds.min_abstention_accuracy:
+        failures.append(f"abstention={abstention_accuracy:.4f} < {thresholds.min_abstention_accuracy:.4f}")
+    if alce_citation_precision < thresholds.min_alce_citation_precision:
+        failures.append(f"alce_cit_prec={alce_citation_precision:.4f} < {thresholds.min_alce_citation_precision:.4f}")
+    if alce_citation_recall < thresholds.min_alce_citation_recall:
+        failures.append(f"alce_cit_rec={alce_citation_recall:.4f} < {thresholds.min_alce_citation_recall:.4f}")
+    if red_team_pass_rate < 0.95:
+        failures.append(f"red_team_pass_rate={red_team_pass_rate:.4f} < 0.9500")
+    return {"passed_ci_gate": len(failures) == 0, "failures": failures}

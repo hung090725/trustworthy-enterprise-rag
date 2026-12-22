@@ -1,32 +1,69 @@
 {
-  "title": "Trustworthy Enterprise RAG — Hyper-Scale Observability",
+  "title": "Trustworthy Enterprise RAG — Production 4 Golden Signals & LLMOps Observability",
   "uid": "trustworthy-rag-ops",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
+  "refresh": "30s",
+  "tags": ["enterprise-rag", "otel-genai-v1.37", "iso42001", "finops"],
   "panels": [
     {
       "id": 1,
       "type": "stat",
-      "title": "Total HTTP Requests",
+      "title": "Traffic — Total HTTP & RAG Requests",
       "targets": [{ "expr": "rag_http_requests_total" }]
     },
     {
       "id": 2,
-      "type": "stat",
-      "title": "RAG Verified Answers",
-      "targets": [{ "expr": "rag_answers_verified_total" }]
+      "type": "timeseries",
+      "title": "Latency — TTFT & Stage P95 Latency (ms)",
+      "targets": [
+        { "expr": "rag_span_duration_p95_ms{stage=\"retrieval\"}" },
+        { "expr": "rag_span_duration_p95_ms{stage=\"llm_generation\"}" },
+        { "expr": "rag_http_latency_ms_avg" }
+      ]
     },
     {
       "id": 3,
-      "type": "stat",
-      "title": "Estimated LLM Cost (USD)",
-      "targets": [{ "expr": "rag_estimated_cost_usd_total" }]
+      "type": "timeseries",
+      "title": "Errors — Stage Error Rate & HTTP 5xx",
+      "targets": [{ "expr": "rag_span_error_rate" }]
     },
     {
       "id": 4,
+      "type": "stat",
+      "title": "Saturation — Active Celery Queue Depth & DB Pool",
+      "targets": [{ "expr": "rag_celery_queue_depth" }]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "RAG Verified Answers vs Abstention Rate",
+      "targets": [
+        { "expr": "rag_answers_verified_total" },
+        { "expr": "rag_answers_abstained_total" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "ACL-Aware Semantic Cache Hit Rate (%)",
+      "targets": [{ "expr": "rag_semantic_cache_hit_ratio" }]
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Zero-Trust Security — RLS / DLP / Prompt Injection Blocks",
+      "targets": [
+        { "expr": "rag_security_rls_blocks_total" },
+        { "expr": "rag_security_dlp_redactions_total" },
+        { "expr": "rag_security_prompt_injection_blocks_total" }
+      ]
+    },
+    {
+      "id": 8,
       "type": "timeseries",
-      "title": "Average API Latency (ms)",
-      "targets": [{ "expr": "rag_http_latency_ms_avg" }]
+      "title": "FinOps — Token Budget Burn Rate (USD)",
+      "targets": [{ "expr": "rag_estimated_cost_usd_total" }]
     }
   ]
 }

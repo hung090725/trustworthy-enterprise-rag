@@ -64,7 +64,7 @@ def test_tasks_worker_topology_idempotency_and_dlq_replay():
     assert topo["acks_late"] is True
     assert topo["prefetch_multiplier"] == 1
     assert topo["max_tasks_per_child"] >= 100
-    assert "ingestion.dlq" in topo["queues"]
+    assert "q_dlq" in topo["queues"]
 
     calls = {"n": 0}
 

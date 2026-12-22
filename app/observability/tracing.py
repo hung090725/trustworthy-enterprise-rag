@@ -210,5 +210,45 @@ class DistributedRagTracer:
             lines.append(f'rag_span_error_rate{{stage="{safe_stage}"}} {stats["error_rate"]}')
         return "\n".join(lines) + "\n"
 
+    @staticmethod
+    def build_genai_span_attributes(
+        *,
+        operation_name: str,
+        system: str,
+        request_model: str,
+        input_tokens: int = 0,
+        output_tokens: int = 0,
+        residency_region: str = "VN",
+    ) -> dict[str, object]:
+        """Build OpenTelemetry GenAI Semantic Conventions v1.37+ span attributes."""
+        return {
+            "gen_ai.operation.name": operation_name,
+            "gen_ai.system": system,
+            "gen_ai.request.model": request_model,
+            "gen_ai.usage.input_tokens": max(0, int(input_tokens)),
+            "gen_ai.usage.output_tokens": max(0, int(output_tokens)),
+            "enterprise.data_residency": residency_region,
+        }
+
+    def export_pii_scrubbed_eval_trace(
+        self,
+        *,
+        tenant_id: str,
+        trace_id: str,
+        question: str,
+        answer: str,
+        groundedness_score: float,
+    ) -> dict[str, object]:
+        """Prepare PII-scrubbed telemetry payload for self-hosted Langfuse / Arize Phoenix drift monitoring."""
+        return {
+            "sink": "langfuse_or_arize_phoenix_self_hosted",
+            "tenant_id": tenant_id,
+            "trace_id": trace_id,
+            "question_redacted": mask_pii(question),
+            "answer_redacted": mask_pii(answer),
+            "groundedness_score": round(float(groundedness_score), 4),
+            "slos": self.compute_stage_slos(tenant_id=tenant_id),
+        }
+
 
 rag_tracer = DistributedRagTracer()

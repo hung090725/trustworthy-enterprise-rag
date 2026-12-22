@@ -163,3 +163,74 @@ def format_channel_reply(channel: str, result: EvidenceFirstResult) -> dict[str,
     if ch == "zalo":
         return {"message": {"text": full_text}}
     return {"text": full_text}
+
+
+def build_teams_hitl_adaptive_card(
+    *,
+    run_id: str,
+    title: str,
+    summary: str,
+    entra_object_id: str,
+    etag: str,
+    citations: list[str] | None = None,
+) -> dict[str, Any]:
+    """Build Azure Bot Framework / Teams Workflows Adaptive Card v1.5 (replaces deprecated O365 Incoming Webhooks May 2026)."""
+    cite_text = "\n".join(f"• {c}" for c in (citations or [])[:3]) or "Không có trích dẫn bổ sung."
+    return {
+        "type": "message",
+        "attachments": [
+            {
+                "contentType": "application/vnd.microsoft.card.adaptive",
+                "content": {
+                    "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                    "type": "AdaptiveCard",
+                    "version": "1.5",
+                    "body": [
+                        {"type": "TextBlock", "size": "Medium", "weight": "Bolder", "text": title},
+                        {"type": "TextBlock", "wrap": True, "text": summary},
+                        {"type": "TextBlock", "wrap": True, "isSubtle": True, "text": f"Nguồn kiểm chứng:\n{cite_text}"},
+                    ],
+                    "actions": [
+                        {
+                            "type": "Action.Submit",
+                            "title": "Phê duyệt (Approve)",
+                            "style": "positive",
+                            "data": {"run_id": run_id, "decision": "approve", "if_match": etag, "entra_oid": entra_object_id},
+                        },
+                        {
+                            "type": "Action.Submit",
+                            "title": "Chỉnh sửa (Edit)",
+                            "data": {"run_id": run_id, "decision": "edit", "if_match": etag, "entra_oid": entra_object_id},
+                        },
+                        {
+                            "type": "Action.Submit",
+                            "title": "Từ chối (Reject)",
+                            "style": "destructive",
+                            "data": {"run_id": run_id, "decision": "reject", "if_match": etag, "entra_oid": entra_object_id},
+                        },
+                    ],
+                },
+            }
+        ],
+    }
+
+
+def build_zalo_zns_approval_payload(
+    *,
+    phone_masked: str,
+    template_id: str,
+    run_id: str,
+    action_title: str,
+    status_label: str,
+) -> dict[str, Any]:
+    """Build Zalo Notification Service (ZNS) template payload for mobile HITL approval notifications."""
+    return {
+        "phone": phone_masked,
+        "template_id": template_id,
+        "template_data": {
+            "run_id": run_id,
+            "action_title": action_title[:100],
+            "status": status_label,
+        },
+        "tracking_id": f"zns-{run_id[:16]}",
+    }

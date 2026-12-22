@@ -302,3 +302,70 @@ def sync_external_documents(
         session.commit()
     rag_answer_cache.bump_tenant_version(tenant_id)
     return report
+
+
+CRAWL_PLANES: tuple[str, ...] = ("content_crawl", "identity_crawl", "activity_crawl")
+SYNC_MODES: tuple[str, ...] = ("full", "incremental", "deletion", "permission_sync")
+DEFAULT_MAX_ACL_ENTRIES_PER_DOC = 500
+
+
+@dataclass(frozen=True)
+class CanonicalIdentityPrincipal:
+    principal_id: str
+    source_provider: str
+    email: str
+    groups: tuple[str, ...]
+    active: bool = True
+
+
+def evaluate_default_closed_acl_quarantine(
+    item: ExternalDocumentItem,
+    *,
+    max_acl_entries: int = DEFAULT_MAX_ACL_ENTRIES_PER_DOC,
+) -> dict[str, object]:
+    """Default-Closed Connector Guard: quarantine any confidential/restricted doc missing ACLs or exceeding ACL limit."""
+    total_acl = len(item.acl_emails) + len(item.acl_roles)
+    if total_acl > max_acl_entries:
+        return {
+            "external_id": item.external_id,
+            "quarantined": True,
+            "reason": f"acl_entry_limit_exceeded:{total_acl}>{max_acl_entries}",
+        }
+    if item.classification in {"confidential", "restricted"} and total_acl == 0:
+        return {
+            "external_id": item.external_id,
+            "quarantined": True,
+            "reason": "missing_acl_on_protected_document_default_closed",
+        }
+    return {"external_id": item.external_id, "quarantined": False, "reason": "acl_verified"}
+
+
+def plan_connector_sync_cycle(
+    *,
+    provider: str,
+    mode: str,
+    items: list[ExternalDocumentItem],
+    identities: list[CanonicalIdentityPrincipal] | None = None,
+    deleted_external_ids: list[str] | None = None,
+) -> dict[str, object]:
+    """Plan a 3-Plane (Content/Identity/Activity) sync cycle with Default-Closed ACL Quarantine."""
+    if mode not in SYNC_MODES:
+        raise ValueError(f"Unsupported sync mode '{mode}'. Allowed: {SYNC_MODES}")
+    quarantined = []
+    admitted = []
+    for it in items:
+        verdict = evaluate_default_closed_acl_quarantine(it)
+        if verdict["quarantined"]:
+            quarantined.append(verdict)
+        else:
+            admitted.append(it.external_id)
+    return {
+        "provider": provider,
+        "sync_mode": mode,
+        "crawl_planes": list(CRAWL_PLANES),
+        "admitted_count": len(admitted),
+        "quarantined_count": len(quarantined),
+        "quarantined": quarantined,
+        "identities_synced": len(identities or []),
+        "deletions_queued": len(deleted_external_ids or []),
+    }

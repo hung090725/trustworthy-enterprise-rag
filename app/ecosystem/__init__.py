@@ -231,6 +231,28 @@ class OutboundWebhookManager:
                 client.close()
         return records
 
+    @staticmethod
+    def build_cloudevent_envelope(
+        *,
+        event_type: str,
+        tenant_id: str,
+        subject: str,
+        data: dict[str, object],
+        source: str = "/trustworthy-enterprise-rag/gateway",
+    ) -> dict[str, object]:
+        """Build CNCF CloudEvents 1.0 envelope for SIEM, Jira, and ServiceNow event pipelines."""
+        return {
+            "specversion": "1.0",
+            "id": str(uuid.uuid4()),
+            "source": source,
+            "type": f"com.fpt.rag.{event_type}",
+            "subject": subject,
+            "time": datetime.now(timezone.utc).isoformat(),
+            "datacontenttype": "application/json",
+            "tenantid": tenant_id,
+            "data": data,
+        }
+
 
 DEPARTMENT_SKILLS: tuple[dict[str, object], ...] = (
     {

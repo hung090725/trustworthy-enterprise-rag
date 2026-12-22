@@ -712,3 +712,37 @@ def revoke_tenant_api_key(
     d = asdict(rec)
     d.pop("key_hash", None)
     return d
+
+
+@router.get("/verticals", summary="List supported industry vertical profiles (Legal, DevOps, Customer Care)")
+def list_industry_verticals() -> dict[str, object]:
+    from dataclasses import asdict
+    from app.core.verticals import VERTICAL_PROFILES
+
+    return {"verticals": [asdict(v) for v in VERTICAL_PROFILES.values()]}
+
+
+class PlanUpdateRequest(BaseModel):
+    plan_name: str = Field(..., pattern="^(starter|pro|enterprise)$")
+
+
+@router.get("/billing/quota", summary="Get current tenant SaaS plan limits, monthly usage, and USD spend")
+def get_tenant_billing_quota(
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    from app.core.tenant_quota import tenant_quota_manager
+
+    _require_admin_if_auth_enabled(user, {"admin", "org_admin", "super_admin"})
+    return tenant_quota_manager.get_billing_summary(user.tenant_id)
+
+
+@router.put("/billing/plan", summary="Update SaaS subscription plan for the active tenant")
+def update_tenant_billing_plan(
+    payload: PlanUpdateRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    from app.core.tenant_quota import tenant_quota_manager
+
+    _require_admin_if_auth_enabled(user, {"admin", "org_admin", "super_admin"})
+    tenant_quota_manager.set_plan(user.tenant_id, payload.plan_name)
+    return tenant_quota_manager.get_billing_summary(user.tenant_id)

@@ -19,6 +19,7 @@ from app.core.metrics import metrics_collector
 from app.core.resilience import CircuitOpenError, embedding_circuit_breaker, llm_circuit_breaker
 from app.core.security import VALID_ROLES, AuthenticatedUser, get_optional_user, require_auth
 from app.core.tenant_api_keys import tenant_api_key_manager
+from app.core.tenant_quota import tenant_quota_manager
 from app.db.models import Tenant
 from app.db.repository import DocumentRepository
 from app.db.session import get_read_session_factory, get_session_factory
@@ -269,9 +270,11 @@ def ask_question(
     if effective_question != question.strip():
         _emit("rewriting", f"Đã bổ sung ngữ cảnh hội thoại: {effective_question}")
 
+    scope_tenant = tenant_slug if user.tenant_id == DEMO_TENANT_ID else user.tenant_id
+    tenant_quota_manager.check_and_consume_query(scope_tenant)
+
     cache_key = ""
     if use_cache:
-        scope_tenant = tenant_slug if user.tenant_id == DEMO_TENANT_ID else user.tenant_id
         cache_key = rag_answer_cache.build_key(
             tenant_id=scope_tenant,
             role=user.role,
@@ -374,6 +377,7 @@ def ask_question(
             user.user_id.split(":", 1)[1],
             cost_est.estimated_total_cost_usd,
         )
+    tenant_quota_manager.record_spend(scope_tenant, cost_est.estimated_total_cost_usd)
     if use_cache and cache_key and result.status in {"verified", "partially_verified"}:
         rag_answer_cache.set(cache_key, result=result, hits=hits, data_source=data_source)
     return result, hits, data_source

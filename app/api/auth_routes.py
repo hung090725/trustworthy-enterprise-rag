@@ -7,6 +7,11 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.exceptions import AuthenticationError
 from app.core.mailer import send_password_reset_email
+from app.core.sso import (
+    build_sso_authorize_url,
+    exchange_sso_code_for_userinfo,
+    sso_state_store,
+)
 from app.core.security import (
     AuthenticatedUser,
     create_access_token,
@@ -16,6 +21,7 @@ from app.core.security import (
     login_protection_guard,
     password_reset_store,
     require_auth,
+    resolve_user_permissions,
     revoke_token,
     rotate_refresh_token,
     session_registry,
@@ -244,11 +250,107 @@ def confirm_password_reset(payload: PasswordResetConfirmRequest) -> dict[str, st
 
 @router.get("/me", summary="Return verified identity of current JWT caller")
 def me_endpoint(user: AuthenticatedUser = Depends(require_auth)) -> dict[str, object]:
-    """Return non-sensitive claims of the authenticated user."""
+    """Return non-sensitive claims and resolved RBAC permissions of the authenticated user."""
+    perms: list[str] = []
+    if settings.database_url:
+        try:
+            SessionLocal = get_session_factory()
+            with SessionLocal() as session:
+                perms = sorted(resolve_user_permissions(session, user))
+        except Exception:
+            perms = sorted(resolve_user_permissions(None, user))
+    else:
+        perms = sorted(resolve_user_permissions(None, user))
     return {
         "user_id": user.user_id,
         "tenant_id": user.tenant_id,
         "role": user.role,
         "department": user.department,
         "email": user.email,
+        "permissions": perms,
+    }
+
+
+class SsoCallbackRequest(BaseModel):
+    code: str = Field(..., min_length=1, max_length=2048)
+    state: str = Field(..., min_length=1, max_length=512)
+    redirect_uri: str = Field(..., min_length=1, max_length=1024)
+
+
+@router.get("/sso/{provider}/authorize", summary="Generate OAuth2/OIDC SSO authorization URL for Google or Microsoft")
+def sso_authorize_endpoint(
+    provider: str,
+    tenant_slug: str = "abc-corp",
+    redirect_uri: str = "http://127.0.0.1:8000/api/v1/auth/sso/callback",
+) -> dict[str, str]:
+    return build_sso_authorize_url(
+        provider=provider,
+        tenant_slug=tenant_slug,
+        redirect_uri=redirect_uri,
+    )
+
+
+@router.post("/sso/{provider}/callback", summary="Complete OAuth2/OIDC SSO login and issue platform JWT tokens")
+def sso_callback_endpoint(provider: str, payload: SsoCallbackRequest) -> dict[str, object]:
+    tenant_slug = sso_state_store.consume(payload.state, provider.strip().lower())
+    info = exchange_sso_code_for_userinfo(
+        provider=provider,
+        code=payload.code,
+        redirect_uri=payload.redirect_uri,
+    )
+    user_id = f"sso:{info.provider}:{info.subject_id}"
+    tenant_id = tenant_slug
+    role = "employee"
+    department: str | None = None
+
+    if settings.database_url:
+        SessionLocal = get_session_factory()
+        with SessionLocal() as session:
+            tenant = session.execute(select(Tenant).where(Tenant.slug == tenant_slug)).scalar_one_or_none()
+            if tenant is None:
+                raise AuthenticationError("SSO target tenant does not exist.")
+            tenant_id = str(tenant.id)
+            u_row = session.execute(
+                select(User).where(User.tenant_id == tenant.id, User.email == info.email)
+            ).scalar_one_or_none()
+            if u_row is None:
+                u_row = User(
+                    tenant_id=tenant.id,
+                    email=info.email,
+                    full_name=info.full_name,
+                    hashed_password=hash_password(f"sso-{info.provider}-{info.subject_id}"),
+                    role="employee",
+                    is_active=True,
+                )
+                session.add(u_row)
+                session.commit()
+                session.refresh(u_row)
+            elif not u_row.is_active:
+                raise AuthenticationError("User account is disabled.")
+            user_id = str(u_row.id)
+            role = u_row.role
+            department = u_row.department
+
+    access_tok = create_access_token(
+        user_id=user_id,
+        tenant_id=tenant_id,
+        role=role,
+        department=department,
+        email=info.email,
+    )
+    refresh_tok = create_refresh_token(
+        user_id=user_id,
+        tenant_id=tenant_id,
+        role=role,
+        department=department,
+        email=info.email,
+    )
+    return {
+        "access_token": access_tok,
+        "refresh_token": refresh_tok,
+        "token_type": "bearer",
+        "sso_provider": info.provider,
+        "email": info.email,
+        "tenant_id": tenant_id,
+        "role": role,
     }

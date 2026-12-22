@@ -102,6 +102,12 @@ class Settings:
     s3_region: str = "us-east-1"
     s3_access_key_id: str = ""
     s3_secret_access_key: str = ""
+    # Enterprise SSO (Google Workspace & Microsoft Entra ID)
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
+    microsoft_oauth_client_id: str = ""
+    microsoft_oauth_client_secret: str = ""
+    microsoft_oauth_tenant: str = "common"
     # Any provider exposing the OpenAI-compatible /embeddings and /chat/completions APIs
     openai_compatible_base_url: str = "http://127.0.0.1:1234/v1"
     openai_compatible_api_key: str = ""
@@ -250,6 +256,11 @@ def get_settings() -> Settings:
         s3_region=os.getenv("S3_REGION", "us-east-1").strip(),
         s3_access_key_id=os.getenv("S3_ACCESS_KEY_ID", "").strip(),
         s3_secret_access_key=os.getenv("S3_SECRET_ACCESS_KEY", "").strip(),
+        google_oauth_client_id=os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip(),
+        google_oauth_client_secret=os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "").strip(),
+        microsoft_oauth_client_id=os.getenv("MICROSOFT_OAUTH_CLIENT_ID", "").strip(),
+        microsoft_oauth_client_secret=os.getenv("MICROSOFT_OAUTH_CLIENT_SECRET", "").strip(),
+        microsoft_oauth_tenant=os.getenv("MICROSOFT_OAUTH_TENANT", "common").strip() or "common",
         db_pool_size=db_pool_size,
         db_max_overflow=db_max_overflow,
         db_pool_timeout=db_pool_timeout,

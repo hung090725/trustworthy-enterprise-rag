@@ -18,6 +18,11 @@ from app.core.config import settings
 
 _RETRYABLE_STATUS_CODES = frozenset({408, 425, 429, 500, 502, 503, 504})
 
+FPT_TOKEN_FACTORY_DEFAULT_BASE_URL = "https://mkp-api.fptcloud.com/v1"
+FPT_TOKEN_FACTORY_DEFAULT_LLM_MODEL = "DeepSeek-R1"
+FPT_TOKEN_FACTORY_DEFAULT_EMBEDDING_MODEL = "Vietnamese_Embedding"
+FPT_TOKEN_FACTORY_DEFAULT_RERANK_MODEL = "BAAI/bge-reranker-v2-m3"
+
 
 class OpenAICompatibleClientError(AIProviderError):
     """Sanitized adapter error that never includes credentials or raw provider bodies."""
@@ -186,3 +191,67 @@ class OpenAICompatibleClient:
         if not isinstance(content, str):
             raise OpenAICompatibleClientError("Chat endpoint returned no text content.")
         return content
+
+    def rerank(
+        self,
+        query: str,
+        documents: Sequence[str],
+        *,
+        model: str | None = None,
+        top_n: int | None = None,
+    ) -> list[dict[str, float | int]]:
+        """Call OpenAI/Jina/FPT Token Factory compatible POST /rerank endpoint.
+
+        Returns a list of ``{"index": int, "relevance_score": float}`` sorted by
+        descending relevance score.
+        """
+        if not query.strip():
+            raise ValueError("Query must not be empty.")
+        docs = [str(doc) for doc in documents]
+        if not docs:
+            return []
+        payload: dict[str, object] = {
+            "model": model or FPT_TOKEN_FACTORY_DEFAULT_RERANK_MODEL,
+            "query": query,
+            "documents": docs,
+        }
+        if top_n is not None and top_n > 0:
+            payload["top_n"] = min(int(top_n), len(docs))
+        data = self._post("/rerank", payload)
+        results = data.get("results") or data.get("data")
+        if not isinstance(results, list):
+            raise OpenAICompatibleClientError("Rerank endpoint returned an unexpected results list.")
+        parsed: list[dict[str, float | int]] = []
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            idx = item.get("index")
+            score = item.get("relevance_score", item.get("score"))
+            if isinstance(idx, int) and isinstance(score, (int, float)) and not isinstance(score, bool):
+                parsed.append({"index": idx, "relevance_score": float(score)})
+        parsed.sort(key=lambda r: float(r["relevance_score"]), reverse=True)
+        return parsed
+
+
+def create_fpt_token_factory_client(
+    *,
+    api_key: str | None = None,
+    base_url: str = FPT_TOKEN_FACTORY_DEFAULT_BASE_URL,
+    llm_model: str = FPT_TOKEN_FACTORY_DEFAULT_LLM_MODEL,
+    embedding_model: str = FPT_TOKEN_FACTORY_DEFAULT_EMBEDDING_MODEL,
+    expected_dimension: int | None = None,
+    http_client: httpx.Client | None = None,
+) -> OpenAICompatibleClient:
+    """Create a pre-configured OpenAI-compatible client for FPT AI Factory / Token Factory.
+
+    For strict Offline ODC environments where no external network is allowed,
+    switch ``AI_PROVIDER=ollama`` with ``OLLAMA_LLM_MODEL=qwen3.5:4b`` (or ``qwen3.5:9b``).
+    """
+    return OpenAICompatibleClient(
+        base_url=base_url,
+        api_key=api_key,
+        llm_model=llm_model,
+        embedding_model=embedding_model,
+        expected_dimension=expected_dimension,
+        http_client=http_client,
+    )

@@ -374,3 +374,57 @@ def test_verified_jira_csv_export_endpoint():
     text = resp.content.decode("utf-8-sig")
     assert "Project Key,Summary,Issue Type,Priority,Description,Labels,Source Citation" in text
     assert "FPT," in text
+
+
+def test_pii_masks_and_tokenizes_api_keys_and_odc_project_codes():
+    raw = (
+        "Dự án ODC-JP-BANK-01 và PRJ-FPT-2026 dùng key sk-prod1234567890abcdef, "
+        "AIzaSyD1234567890abcdefghij, và fpt_token_factory_secret_9999."
+    )
+    masked = mask_pii(raw)
+    for secret in [
+        "ODC-JP-BANK-01",
+        "PRJ-FPT-2026",
+        "sk-prod1234567890abcdef",
+        "AIzaSyD1234567890abcdefghij",
+        "fpt_token_factory_secret_9999",
+    ]:
+        assert secret not in masked
+    assert "[REDACTED_PROJECT_CODE]" in masked
+    assert "[REDACTED_API_KEY]" in masked
+
+    dlp = ReversiblePiiTokenizer()
+    tokenized = dlp.tokenize(raw)
+    assert "[PROJECT_CODE_01]" in tokenized
+    assert "[API_KEY_01]" in tokenized
+    assert dlp.detokenize(tokenized) == raw
+
+
+def test_fpt_token_factory_client_preset_and_rerank():
+    import httpx
+    from app.ai.openai_compatible_client import (
+        FPT_TOKEN_FACTORY_DEFAULT_BASE_URL,
+        create_fpt_token_factory_client,
+    )
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == f"{FPT_TOKEN_FACTORY_DEFAULT_BASE_URL}/rerank"
+        assert request.headers.get("Authorization") == "Bearer fpt_demo_key"
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {"index": 1, "relevance_score": 0.92},
+                    {"index": 0, "relevance_score": 0.41},
+                ]
+            },
+        )
+
+    mock_http = httpx.Client(transport=httpx.MockTransport(_handler))
+    client = create_fpt_token_factory_client(api_key="fpt_demo_key", http_client=mock_http)
+    assert client.base_url == FPT_TOKEN_FACTORY_DEFAULT_BASE_URL
+    ranked = client.rerank("nghỉ phép năm", ["doc A", "doc B"], top_n=2)
+    assert ranked == [
+        {"index": 1, "relevance_score": 0.92},
+        {"index": 0, "relevance_score": 0.41},
+    ]

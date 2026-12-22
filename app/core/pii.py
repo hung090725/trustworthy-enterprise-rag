@@ -4,6 +4,11 @@ from __future__ import annotations
 
 import re
 
+_API_KEY_RE = re.compile(
+    r"\b(?:sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|"
+    r"fpt_[A-Za-z0-9_-]{16,}|rag_live_[A-Za-z0-9_-]{16,})\b"
+)
+_PROJECT_CODE_RE = re.compile(r"\b(?:ODC|PRJ)-[A-Z0-9]{2,}(?:-[A-Z0-9]{2,})+\b")
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _VN_PHONE_RE = re.compile(
     r"(?<!\d)(?:\+84|84|0)[\s.-]?(?:3|5|7|8|9)(?:[\s.-]?\d){8}(?!\d)"
@@ -42,7 +47,7 @@ def _passes_luhn(digits: str) -> bool:
 
 
 def mask_pii(text: str, *, preserve_domain: bool = False) -> str:
-    """Mask emails, VN phone numbers, 12-digit CCCD, MST, bank accounts, and Luhn-valid payment cards."""
+    """Mask API keys, ODC/project codes, emails, VN phone numbers, 12-digit CCCD, MST, bank accounts, and Luhn-valid payment cards."""
     if not text:
         return text
 
@@ -59,7 +64,9 @@ def mask_pii(text: str, *, preserve_domain: bool = False) -> str:
         digits = re.sub(r"\D", "", raw)
         return "[REDACTED_CARD]" if _passes_luhn(digits) else raw
 
-    masked = _EMAIL_RE.sub(_mask_email, text)
+    masked = _API_KEY_RE.sub("[REDACTED_API_KEY]", text)
+    masked = _PROJECT_CODE_RE.sub("[REDACTED_PROJECT_CODE]", masked)
+    masked = _EMAIL_RE.sub(_mask_email, masked)
     masked = _VN_MST_RE.sub(lambda m: m.group(0).replace(m.group(1), "[REDACTED_TAX_ID]"), masked)
     masked = _BANK_ACCT_RE.sub(lambda m: m.group(0).replace(m.group(1), "[REDACTED_BANK_ACCOUNT]"), masked)
     masked = _VN_CCCD_RE.sub("[REDACTED_NATIONAL_ID]", masked)
@@ -94,6 +101,8 @@ class ReversiblePiiTokenizer:
         for ent in custom_entities:
             if ent and ent in out:
                 out = out.replace(ent, self._token_for("PERSON", ent))
+        out = _API_KEY_RE.sub(lambda m: self._token_for("API_KEY", m.group(0)), out)
+        out = _PROJECT_CODE_RE.sub(lambda m: self._token_for("PROJECT_CODE", m.group(0)), out)
         out = _VN_TITLE_NAME_RE.sub(
             lambda m: m.group(0).replace(m.group(1), self._token_for("PERSON", m.group(1))),
             out,

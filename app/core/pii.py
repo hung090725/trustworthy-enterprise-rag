@@ -1,18 +1,48 @@
-"""PII detection & masking utilities for safe logging, audit trails, and privacy protection."""
+"""Vietnamese & Enterprise PII detection, masking, and Reversible Tokenization (Law 91/2025/QH15 ready)."""
+
+from __future__ import annotations
 
 import re
 
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-_VN_PHONE_RE = re.compile(r"(?<!\d)(?:\+84|0)(?:3|5|7|8|9)\d{8}(?!\d)")
-_VN_CCCD_RE = re.compile(r"(?<!\d)\d{12}(?!\d)")
+_VN_PHONE_RE = re.compile(
+    r"(?<!\d)(?:\+84|84|0)[\s.-]?(?:3|5|7|8|9)(?:[\s.-]?\d){8}(?!\d)"
+)
+_VN_CCCD_RE = re.compile(r"(?<!\d)0(?:0[1-9]|[1-9]\d)\d{9}(?!\d)")
+_VN_MST_RE = re.compile(
+    r"(?:(?:MST|mã\s*số\s*thuế|tax\s*(?:id|code))\s*[:#-]?\s*)(\d{10}(?:-\d{3})?)\b",
+    re.IGNORECASE,
+)
+_BANK_ACCT_RE = re.compile(
+    r"(?:(?:STK|số\s*tài\s*khoản|tài\s*khoản|account\s*(?:no|number)?)\s*[:#-]?\s*)(\d{8,16})\b",
+    re.IGNORECASE,
+)
+_CARD_CAND_RE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
+_VN_TITLE_NAME_RE = re.compile(
+    r"\b(?:Ông|Bà|Anh|Chị|Mr\.?|Ms\.?|Mrs\.?)\s+([A-ZÀ-Ỹ][a-zà-ỹ]+(?:\s+[A-ZÀ-Ỹ][a-zà-ỹ]+){1,3})\b"
+)
 _CONTRACT_VALUE_RE = re.compile(
     r"\b\d+(?:[.,]\d+)?\s*(?:tỷ|triệu|nghìn|ngàn|USD|VND|EUR|\$)(?:\s*(?:đồng|VND|USD))?\b",
     re.IGNORECASE,
 )
 
 
+def _passes_luhn(digits: str) -> bool:
+    if not (13 <= len(digits) <= 19) or not digits.isdigit():
+        return False
+    total = 0
+    for idx, ch in enumerate(reversed(digits)):
+        n = int(ch)
+        if idx % 2 == 1:
+            n *= 2
+            if n > 9:
+                n -= 9
+        total += n
+    return total % 10 == 0
+
+
 def mask_pii(text: str, *, preserve_domain: bool = False) -> str:
-    """Mask personal emails, Vietnamese phone numbers, and 12-digit national IDs (CCCD)."""
+    """Mask emails, VN phone numbers, 12-digit CCCD, MST, bank accounts, and Luhn-valid payment cards."""
     if not text:
         return text
 
@@ -24,14 +54,22 @@ def mask_pii(text: str, *, preserve_domain: bool = False) -> str:
             return f"{prefix}***@{domain}"
         return "[REDACTED_EMAIL]"
 
+    def _mask_card(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        digits = re.sub(r"\D", "", raw)
+        return "[REDACTED_CARD]" if _passes_luhn(digits) else raw
+
     masked = _EMAIL_RE.sub(_mask_email, text)
-    masked = _VN_PHONE_RE.sub("[REDACTED_PHONE]", masked)
+    masked = _VN_MST_RE.sub(lambda m: m.group(0).replace(m.group(1), "[REDACTED_TAX_ID]"), masked)
+    masked = _BANK_ACCT_RE.sub(lambda m: m.group(0).replace(m.group(1), "[REDACTED_BANK_ACCOUNT]"), masked)
     masked = _VN_CCCD_RE.sub("[REDACTED_NATIONAL_ID]", masked)
+    masked = _VN_PHONE_RE.sub("[REDACTED_PHONE]", masked)
+    masked = _CARD_CAND_RE.sub(_mask_card, masked)
     return masked
 
 
 class ReversiblePiiTokenizer:
-    """Session-scoped Proxy DLP replacing sensitive entities with deterministic placeholders
+    """Session-scoped Proxy DLP replacing sensitive VN/enterprise entities with deterministic tokens
     before calling Cloud LLMs, and restoring original values only for authorized callers."""
 
     def __init__(self) -> None:
@@ -56,9 +94,25 @@ class ReversiblePiiTokenizer:
         for ent in custom_entities:
             if ent and ent in out:
                 out = out.replace(ent, self._token_for("PERSON", ent))
+        out = _VN_TITLE_NAME_RE.sub(
+            lambda m: m.group(0).replace(m.group(1), self._token_for("PERSON", m.group(1))),
+            out,
+        )
         out = _EMAIL_RE.sub(lambda m: self._token_for("EMAIL", m.group(0)), out)
-        out = _VN_PHONE_RE.sub(lambda m: self._token_for("PHONE", m.group(0)), out)
+        out = _VN_MST_RE.sub(
+            lambda m: m.group(0).replace(m.group(1), self._token_for("TAX_ID", m.group(1))),
+            out,
+        )
+        out = _BANK_ACCT_RE.sub(
+            lambda m: m.group(0).replace(m.group(1), self._token_for("BANK_ACCT", m.group(1))),
+            out,
+        )
         out = _VN_CCCD_RE.sub(lambda m: self._token_for("ID", m.group(0)), out)
+        out = _VN_PHONE_RE.sub(lambda m: self._token_for("PHONE", m.group(0)), out)
+        out = _CARD_CAND_RE.sub(
+            lambda m: self._token_for("CARD", m.group(0)) if _passes_luhn(re.sub(r"\D", "", m.group(0))) else m.group(0),
+            out,
+        )
         out = _CONTRACT_VALUE_RE.sub(lambda m: self._token_for("VALUE", m.group(0)), out)
         return out
 
@@ -69,3 +123,6 @@ class ReversiblePiiTokenizer:
         for tok, orig in self._reverse.items():
             out = out.replace(tok, orig)
         return out
+
+    def stats(self) -> dict[str, int]:
+        return dict(self._counters)

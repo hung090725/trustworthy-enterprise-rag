@@ -85,3 +85,37 @@ def route_llm_tier(
         downgraded_by_finops=False,
         reason="Balanced enterprise query routed to standard model.",
     )
+
+
+class FallbackResilientLLM:
+    """Multi-provider LLM wrapper with automatic failover on 429 / 503 / CircuitOpen errors."""
+
+    def __init__(self, providers: list[tuple[str, object]]) -> None:
+        if not providers:
+            raise ValueError("FallbackResilientLLM requires at least one provider.")
+        self._providers = providers
+        self.last_used_provider: str = providers[0][0]
+        self.fallback_events: int = 0
+        self.llm_model: str = getattr(providers[0][1], "llm_model", providers[0][0])
+
+    def generate(
+        self,
+        prompt: str,
+        *,
+        system: str = "",
+        temperature: float = 0.1,
+        json_mode: bool = False,
+    ) -> str:
+        last_exc: Exception | None = None
+        for idx, (name, client) in enumerate(self._providers):
+            try:
+                out = client.generate(prompt, system=system, temperature=temperature, json_mode=json_mode)
+                self.last_used_provider = name
+                self.llm_model = getattr(client, "llm_model", name)
+                if idx > 0:
+                    self.fallback_events += 1
+                return out
+            except Exception as exc:
+                last_exc = exc
+                continue
+        raise RuntimeError(f"All LLM providers in fallback chain failed: {last_exc}") from last_exc

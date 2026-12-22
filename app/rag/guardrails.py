@@ -73,3 +73,25 @@ def assess_prompt_injection(text: str, *, threshold: float = 0.6) -> GuardrailAs
         signals=tuple(signals),
         normalized_text=cleaned,
     )
+
+
+_HIDDEN_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+
+
+def sanitize_indirect_injection_in_chunk(content: str) -> tuple[str, list[str]]:
+    """Scan retrieved document chunks for hidden indirect prompt injections and neutralize directives."""
+    if not content:
+        return content, []
+    found_signals: list[str] = []
+    cleaned = _ZERO_WIDTH_RE.sub("", unicodedata.normalize("NFKC", content))
+    if _HIDDEN_COMMENT_RE.search(cleaned):
+        found_signals.append("hidden_html_comment_stripped")
+        cleaned = _HIDDEN_COMMENT_RE.sub(" ", cleaned)
+
+    assessment = assess_prompt_injection(cleaned, threshold=0.55)
+    if assessment.signals:
+        found_signals.extend(s for s in assessment.signals if s not in found_signals)
+    if assessment.blocked:
+        for _name, pattern, _w in _INJECTION_RULES:
+            cleaned = pattern.sub("[NEUTRALIZED_UNTRUSTED_DIRECTIVE]", cleaned)
+    return cleaned, found_signals

@@ -41,3 +41,39 @@ def evaluate_document_freshness(
             staleness_warning=f"Lưu ý: Tài liệu chỉ có hiệu lực từ {effective_from.date().isoformat()}.",
         )
     return FreshnessStatus(status="active", priority_boost=0.05, staleness_warning=None)
+
+
+def build_temporal_sql_filter(alias: str = "d") -> str:
+    """Return strict SQL WHERE predicate enforcing effective_from/effective_to & non-superseded docs."""
+    return (
+        f"({alias}.effective_from IS NULL OR {alias}.effective_from <= :as_of) "
+        f"AND ({alias}.effective_to IS NULL OR {alias}.effective_to >= :as_of) "
+        f"AND NOT EXISTS ("
+        f"SELECT 1 FROM documents _newer "
+        f"WHERE _newer.supersedes_document_id = {alias}.id "
+        f"AND _newer.tenant_id = {alias}.tenant_id "
+        f"AND _newer.deleted_at IS NULL)"
+    )
+
+
+def filter_active_documents_in_db(session, *, tenant_id, as_of: datetime | None = None):
+    """Query PostgreSQL/SQLite returning only documents currently in effect and not superseded."""
+    from sqlalchemy import and_, or_, select
+    from sqlalchemy.orm import aliased
+    from app.db.models import Document
+
+    now = as_of or datetime.now(timezone.utc)
+    newer = aliased(Document)
+    superseded_subq = select(newer.id).where(
+        newer.supersedes_document_id == Document.id,
+        newer.tenant_id == Document.tenant_id,
+        newer.deleted_at.is_(None),
+    )
+    stmt = select(Document).where(
+        Document.tenant_id == tenant_id,
+        Document.deleted_at.is_(None),
+        or_(Document.effective_from.is_(None), Document.effective_from <= now),
+        or_(Document.effective_to.is_(None), Document.effective_to >= now),
+        ~superseded_subq.exists(),
+    )
+    return session.execute(stmt).scalars().all()

@@ -143,5 +143,86 @@ class KnowledgeGraphStore:
             "impacted_entities": impacted,
         }
 
+    def extract_and_index_with_llm(
+        self,
+        *,
+        llm,
+        tenant_id: str,
+        source_file: str,
+        text: str,
+    ) -> list[GraphEdgeRecord]:
+        """Extract structured Policy->Department->Process triples using LLM JSON, with regex fallback."""
+        import json
+
+        prompt = (
+            "Extract enterprise policy-department-process relations as JSON list under key 'edges'. "
+            "Each item: {source_type, source_name, relation_type, target_type, target_name}.\n"
+            f"Document ({source_file}):\n{text[:3000]}"
+        )
+        added: list[GraphEdgeRecord] = []
+        try:
+            raw = llm.generate(prompt, temperature=0.0, json_mode=True)
+            data = json.loads(raw)
+            for item in data.get("edges", []):
+                if all(item.get(k) for k in ("source_type", "source_name", "relation_type", "target_type", "target_name")):
+                    added.append(
+                        self.add_relation(
+                            tenant_id=tenant_id,
+                            source_type=str(item["source_type"]),
+                            source_name=str(item["source_name"]),
+                            relation_type=str(item["relation_type"]),
+                            target_type=str(item["target_type"]),
+                            target_name=str(item["target_name"]),
+                        )
+                    )
+        except Exception:
+            pass
+        if not added:
+            self.extract_and_index_from_text(tenant_id=tenant_id, source_file=source_file, text=text)
+        return added
+
+    @staticmethod
+    def persist_edges_to_db(session, *, tenant_id: str, edges: list[GraphEdgeRecord]) -> int:
+        """Persist extracted Knowledge Graph entities and edges to PostgreSQL under FORCE RLS."""
+        import uuid
+        from sqlalchemy import select
+        from app.db.models import KnowledgeEdge, KnowledgeEntity
+        from app.db.session import set_tenant_context
+
+        tid = uuid.UUID(tenant_id)
+        bind = session.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            set_tenant_context(session, tenant_id)
+
+        def _get_or_create(etype: str, name: str) -> KnowledgeEntity:
+            row = session.execute(
+                select(KnowledgeEntity).where(
+                    KnowledgeEntity.tenant_id == tid,
+                    KnowledgeEntity.entity_type == etype,
+                    KnowledgeEntity.canonical_name == name,
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                row = KnowledgeEntity(tenant_id=tid, entity_type=etype, canonical_name=name)
+                session.add(row)
+                session.flush()
+            return row
+
+        saved = 0
+        for edge in edges:
+            src = _get_or_create(edge.source_type, edge.source_name)
+            dst = _get_or_create(edge.target_type, edge.target_name)
+            session.add(
+                KnowledgeEdge(
+                    tenant_id=tid,
+                    source_entity_id=src.id,
+                    relation_type=edge.relation_type,
+                    target_entity_id=dst.id,
+                )
+            )
+            saved += 1
+        session.commit()
+        return saved
+
 
 knowledge_graph_store = KnowledgeGraphStore()

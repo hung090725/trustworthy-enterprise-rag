@@ -22,6 +22,7 @@
           <button role="tab" aria-selected="false" data-tab="dashboard" data-help="Theo dõi hiệu năng HTTP, Embedding, LLM, Circuit Breaker, lượng token và chi phí ước tính.">Dashboard &amp; Jobs</button>
           <button role="tab" aria-selected="false" data-tab="eval" data-help="Chạy bộ kiểm chuẩn định lượng Golden QA để đo Recall, MRR, NDCG và Abstention.">Evaluation Dashboard</button>
           <button id="navAdminBtn" role="tab" aria-selected="false" data-tab="admin" data-help="Quản trị người dùng, tổ chức, ma trận quyền RBAC, nhật ký kiểm toán và cấu hình an toàn.">Quản trị &amp; Audit</button>
+          <button role="tab" aria-selected="false" data-tab="studio" data-help="Trải nghiệm toàn bộ tính năng nâng cao: Tạo báo cáo DOCX, Quiz đào tạo, So sánh Diff Excel, Compliance Audit, Phê duyệt HITL và Quét Red-Team Zero-Trust.">Studio &amp; Tiện ích AI</button>
           <button role="tab" aria-selected="false" data-tab="guide" data-help="Xem hướng dẫn sử dụng chi tiết từng chức năng và bảng mã lỗi hệ thống.">Hướng dẫn sử dụng</button>
           <button role="tab" aria-selected="false" data-tab="login" data-help="Đăng nhập tài khoản doanh nghiệp bằng JWT hoặc đăng xuất thu hồi phiên hiện tại.">Đăng nhập / Phiên</button>
         </nav>
@@ -339,6 +340,57 @@
               <button id="logoutBtn" class="secondary" data-help="Thu hồi ngay JWT hiện tại trong cơ sở dữ liệu (revoked_tokens) và kết thúc phiên.">Đăng xuất &amp; Thu hồi Token</button>
             </div>
             <div id="loginMsg" class="muted" style="margin-top:10px"></div>
+          </div>
+        </section>
+
+        <!-- TAB 8: STUDIO & AI UTILITIES -->
+        <section id="tab-studio" class="panel">
+          <div class="grid-2">
+            <div class="card">
+              <h2>1. Verified Document Studio (Tạo Báo cáo &amp; Quiz)</h2>
+              <p class="muted">Tổng hợp trực tiếp từ tài liệu được cấp quyền, tự động đính kèm mục lục và trích dẫn nguồn.</p>
+              <div class="field" style="margin-top:8px">
+                <label for="studioTopic">Chủ đề tổng hợp</label>
+                <input id="studioTopic" type="text" value="nghỉ phép" data-help="Nhập chủ đề muốn AI tổng hợp từ kho tri thức (ví dụ: nghỉ phép, bảo mật)." />
+              </div>
+              <div class="row" style="margin-top:12px">
+                <button id="studioMdBtn" class="primary" data-help="Tạo báo cáo Markdown kèm mục lục và trích dẫn nguồn.">Tạo Báo cáo Markdown</button>
+                <button id="studioDocxBtn" class="secondary" data-help="Xuất và tải về file Word (.docx) hoàn chỉnh.">Tải Word (.docx)</button>
+                <button id="studioQuizBtn" class="secondary" data-help="Sinh bộ câu hỏi trắc nghiệm đào tạo nhân viên mới từ tài liệu quy trình.">Tạo Quiz Đào tạo</button>
+              </div>
+              <pre id="studioOut" class="pre-box" style="margin-top:12px;max-height:240px;overflow:auto">Bấm một nút phía trên để xem kết quả.</pre>
+            </div>
+
+            <div class="card">
+              <h2>2. Agentic Workflows (So sánh Diff, Audit &amp; HITL)</h2>
+              <p class="muted">So sánh 2 phiên bản văn bản, kiểm tra tuân thủ và tạo tác vụ cần con người phê duyệt.</p>
+              <div class="grid-2" style="gap:8px;margin-top:8px">
+                <textarea id="diffOld" rows="3" data-help="Nội dung quy định bản cũ (ví dụ bản 2026).">Nhân viên chính thức được hưởng 12 ngày nghỉ phép năm.</textarea>
+                <textarea id="diffNew" rows="3" data-help="Nội dung quy định bản mới (ví dụ bản 2027).">Nhân viên chính thức được hưởng 15 ngày nghỉ phép năm.</textarea>
+              </div>
+              <div class="row" style="margin-top:10px">
+                <button id="diffBtn" class="primary" data-help="Đối chiếu từng điều khoản thay đổi và đếm số liệu bị ảnh hưởng.">So sánh Phiên bản</button>
+                <button id="diffXlsxBtn" class="secondary" data-help="Xuất bảng so sánh 2 phiên bản ra file Excel (.xlsx).">Tải Excel (.xlsx)</button>
+                <button id="auditBtn" class="secondary" data-help="Kiểm tra bản mới xem có mâu thuẫn với quy định chuẩn trong kho tri thức không.">Kiểm tra Tuân thủ</button>
+              </div>
+              <div class="row" style="margin-top:10px">
+                <button id="hitlDraftBtn" class="secondary" data-help="Tạo bản nháp đơn xin nghỉ phép ở trạng thái chờ phê duyệt (Human-in-the-Loop).">Tạo Nháp Đơn (HITL)</button>
+                <button id="hitlApproveBtn" class="primary" style="display:none" data-help="Xác nhận phê duyệt và thực thi bản nháp vừa tạo.">Phê duyệt &amp; Thực thi</button>
+              </div>
+              <pre id="workflowOut" class="pre-box" style="margin-top:12px;max-height:220px;overflow:auto">Kết quả Agentic Workflows sẽ hiển thị tại đây.</pre>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:16px">
+            <h2>3. Zero-Trust Security, LLMOps &amp; Kiến trúc Scale</h2>
+            <p class="muted">Kiểm chứng nhanh khả năng chống tấn công Jailbreak, tính toàn vẹn Audit Log, hồ sơ ISO 27001/42001 và LLMOps.</p>
+            <div class="row" style="margin-top:10px">
+              <button id="redTeamBtn" class="primary" data-help="Chạy bộ tấn công tự động (Base64, tiếng Việt, rò rỉ chéo tenant, bịa số liệu) để kiểm tra lá chắn AI.">Chạy Red-Teaming</button>
+              <button id="isoExportBtn" class="secondary" data-help="Kiểm tra Hash-Chain Audit Log và xuất bộ hồ sơ tuân thủ ISO/IEC 27001 &amp; 42001.">Kiểm tra &amp; Xuất ISO</button>
+              <button id="gapsBtn" class="secondary" data-help="Xem các câu hỏi bị từ chối hoặc thiếu tài liệu được gom nhóm theo chủ đề.">Khoảng trống Tri thức</button>
+              <button id="scaleStatusBtn" class="secondary" data-help="Kiểm tra trạng thái Valkey/Redis, Celery, MinIO S3, PgBouncer và Read Replica.">Trạng thái Scale</button>
+            </div>
+            <pre id="zeroTrustOut" class="pre-box" style="margin-top:12px;max-height:240px;overflow:auto">Bấm nút để kiểm tra trực tiếp trạng thái bảo mật &amp; LLMOps.</pre>
           </div>
         </section>
       </main>

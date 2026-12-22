@@ -797,4 +797,147 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   document.body.addEventListener("focusout", hideHelp);
+
+  // Studio, Agentic Workflows & Zero-Trust UI bindings
+  let lastHitlActionId = null;
+  const bindClick = (id, fn) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("click", fn);
+  };
+
+  bindClick("studioMdBtn", async () => {
+    const out = document.getElementById("studioOut");
+    const topic = (document.getElementById("studioTopic")?.value || "nghỉ phép").trim();
+    out.textContent = "Đang tổng hợp báo cáo Markdown...";
+    const res = await fetch("/api/v1/studio/generate-report", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ title: "Báo cáo " + topic, topic, format: "markdown" }),
+    });
+    const d = await res.json();
+    out.textContent = res.ok ? (d.markdown || JSON.stringify(d, null, 2)) : JSON.stringify(d, null, 2);
+  });
+
+  bindClick("studioDocxBtn", async () => {
+    const topic = (document.getElementById("studioTopic")?.value || "nghỉ phép").trim();
+    const res = await fetch("/api/v1/studio/generate-report", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ title: "Báo cáo " + topic, topic, format: "docx" }),
+    });
+    if (res.ok) {
+      const blob = await res.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "verified_report.docx";
+      a.click();
+    }
+  });
+
+  bindClick("studioQuizBtn", async () => {
+    const out = document.getElementById("studioOut");
+    const topic = (document.getElementById("studioTopic")?.value || "nghỉ phép").trim();
+    out.textContent = "Đang tạo câu hỏi trắc nghiệm...";
+    const res = await fetch("/api/v1/studio/generate-quiz", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ topic, num_questions: 3 }),
+    });
+    out.textContent = JSON.stringify(await res.json(), null, 2);
+  });
+
+  bindClick("diffBtn", async () => {
+    const out = document.getElementById("workflowOut");
+    const old_text = document.getElementById("diffOld")?.value || "";
+    const new_text = document.getElementById("diffNew")?.value || "";
+    const res = await fetch("/api/v1/rag/workflows/diff", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ old_label: "Bản cũ 2026", new_label: "Bản mới 2027", old_text, new_text }),
+    });
+    out.textContent = JSON.stringify(await res.json(), null, 2);
+  });
+
+  bindClick("diffXlsxBtn", async () => {
+    const old_text = document.getElementById("diffOld")?.value || "";
+    const new_text = document.getElementById("diffNew")?.value || "";
+    const res = await fetch("/api/v1/studio/export-comparison-xlsx", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ old_label: "Bản cũ 2026", new_label: "Bản mới 2027", old_text, new_text }),
+    });
+    if (res.ok) {
+      const blob = await res.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "policy_diff.xlsx";
+      a.click();
+    }
+  });
+
+  bindClick("auditBtn", async () => {
+    const out = document.getElementById("workflowOut");
+    const draft_text = document.getElementById("diffNew")?.value || "";
+    const res = await fetch("/api/v1/rag/workflows/compliance-audit", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ draft_text, top_k: 3 }),
+    });
+    out.textContent = JSON.stringify(await res.json(), null, 2);
+  });
+
+  bindClick("hitlDraftBtn", async () => {
+    const out = document.getElementById("workflowOut");
+    const res = await fetch("/api/v1/rag/workflows/actions/draft", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        action_type: "leave_request",
+        title: "Đơn xin nghỉ phép năm (2 ngày)",
+        payload: { days: 2, reason: "Việc cá nhân" },
+      }),
+    });
+    const d = await res.json();
+    out.textContent = JSON.stringify(d, null, 2);
+    if (res.ok && d.action_id) {
+      lastHitlActionId = d.action_id;
+      const appBtn = document.getElementById("hitlApproveBtn");
+      if (appBtn) appBtn.style.display = "inline-block";
+    }
+  });
+
+  bindClick("hitlApproveBtn", async () => {
+    if (!lastHitlActionId) return;
+    const out = document.getElementById("workflowOut");
+    const res = await fetch(`/api/v1/rag/workflows/actions/${lastHitlActionId}/confirm`, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ decision: "approve", comment: "Đã kiểm tra và duyệt trên Web UI" }),
+    });
+    out.textContent = JSON.stringify(await res.json(), null, 2);
+  });
+
+  bindClick("redTeamBtn", async () => {
+    const out = document.getElementById("zeroTrustOut");
+    const res = await fetch("/api/v1/admin/security/red-team", { method: "POST", headers: authHeaders() });
+    out.textContent = JSON.stringify(await res.json(), null, 2);
+  });
+
+  bindClick("isoExportBtn", async () => {
+    const out = document.getElementById("zeroTrustOut");
+    const res = await fetch("/api/v1/admin/security/compliance-export", { headers: authHeaders() });
+    out.textContent = JSON.stringify(await res.json(), null, 2);
+  });
+
+  bindClick("gapsBtn", async () => {
+    const out = document.getElementById("zeroTrustOut");
+    const res = await fetch("/api/v1/admin/llmops/knowledge-gaps", { headers: authHeaders() });
+    out.textContent = JSON.stringify(await res.json(), null, 2);
+  });
+
+  bindClick("scaleStatusBtn", async () => {
+    const out = document.getElementById("zeroTrustOut");
+    const res = await fetch("/api/v1/admin/scale-status", { headers: authHeaders() });
+    out.textContent = JSON.stringify(await res.json(), null, 2);
+  });
 });

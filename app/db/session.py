@@ -110,28 +110,48 @@ def get_read_db() -> Generator[Session, None, None]:
         session.close()
 
 
-def set_tenant_context(session: Session, tenant_id: str) -> None:
-    """Bind tenant ID and drop to NOBYPASSRLS role rag_app_user (if present) for strict DB RLS."""
+def set_tenant_context(
+    session: Session,
+    tenant_id: str,
+    *,
+    acl_groups: tuple[str, ...] | list[str] = (),
+    readonly: bool = False,
+) -> None:
+    """Bind transaction-local tenant & ACL context (PgBouncer transaction-pooling safe).
+
+    Always uses `set_config(..., true)` (equivalent to `SET LOCAL`), which automatically
+    resets at COMMIT/ROLLBACK so pooled backend connections never leak state across tenants.
+    Drops to `rag_readonly_user` (SELECT-only, NOBYPASSRLS) for Text-to-SQL or
+    `rag_app_user` (NOBYPASSRLS) for standard application queries when those roles exist.
+    """
+    acl_csv = ",".join(sorted({str(g).strip() for g in acl_groups if str(g).strip()}))
     session.execute(
         text("SELECT set_config('app.current_tenant_id', :tenant_id, true)"),
         {"tenant_id": tenant_id},
     )
+    session.execute(
+        text("SELECT set_config('app.current_acl_groups', :acl_groups, true)"),
+        {"acl_groups": acl_csv},
+    )
     bind = session.get_bind()
     if bind is not None and bind.dialect.name == "postgresql":
-        has_app_role = session.execute(
-            text("SELECT 1 FROM pg_roles WHERE rolname = 'rag_app_user'")
+        target_role = "rag_readonly_user" if readonly else "rag_app_user"
+        has_role = session.execute(
+            text("SELECT 1 FROM pg_roles WHERE rolname = :role_name"),
+            {"role_name": target_role},
         ).scalar_one_or_none()
-        if has_app_role:
-            session.execute(text("SET LOCAL ROLE rag_app_user"))
+        if has_role:
+            session.execute(text(f"SET LOCAL ROLE {target_role}"))
 
 
 def reset_tenant_context(session: Session) -> None:
-    """Clear app.current_tenant_id and reset role before returning a pooled PostgreSQL connection."""
+    """Clear app.current_tenant_id, app.current_acl_groups, and reset role before returning connection."""
     bind = session.get_bind()
     if bind is not None and bind.dialect.name == "postgresql":
         try:
             session.execute(text("RESET ROLE"))
             session.execute(text("SELECT set_config('app.current_tenant_id', '', true)"))
+            session.execute(text("SELECT set_config('app.current_acl_groups', '', true)"))
         except Exception:
             pass
 

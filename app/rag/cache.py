@@ -83,6 +83,12 @@ def _deserialize_payload(raw: str) -> tuple[EvidenceFirstResult, list[RetrievedE
     return result, hits, str(data["data_source"])
 
 
+def compute_policy_acl_hash(principals: tuple[str, ...] | list[str]) -> str:
+    """Compute deterministic SHA-256 hash of sorted ACL principals for collision-free cache namespacing."""
+    normalized = "|".join(sorted({str(p).strip().lower() for p in principals if str(p).strip()}))
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:24]
+
+
 class TenantScopedAnswerCache:
     """Thread-safe LRU + TTL cache keyed strictly by (tenant, role, department, data_source, query).
 
@@ -136,11 +142,43 @@ class TenantScopedAnswerCache:
         question: str,
         llm_key: str = "",
         tenant_version: int = 1,
+        policy_acl_hash: str = "",
+        acl_version: int = 1,
+        as_of_date_bucket: str = "",
     ) -> str:
         norm_q = " ".join(unicodedata.normalize("NFC", question).strip().lower().split())
         norm_q = _PUNCT_RE.sub("", norm_q).strip()
-        raw = f"{tenant_id}|v={tenant_version}|{role}|{department or ''}|db={use_db}|k={top_k}|{llm_key}|{norm_q}"
+        raw = (
+            f"{tenant_id}|v={tenant_version}|acl_v={acl_version}|acl_h={policy_acl_hash}"
+            f"|as_of={as_of_date_bucket}|{role}|{department or ''}|db={use_db}|k={top_k}|{llm_key}|{norm_q}"
+        )
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def get_authorized(
+        self,
+        key: str,
+        *,
+        expected_tenant_id: str,
+    ) -> tuple[EvidenceFirstResult, list[RetrievedEvidence], str] | None:
+        """ACL-aware cache hit re-verification: verify tenant ownership & canary integrity on every hit."""
+        cached = self.get(key)
+        if cached is None:
+            return None
+        result, hits, data_source = cached
+        # Re-verify every cached hit belongs strictly to expected_tenant_id
+        for h in hits:
+            if h.candidate.tenant_id != expected_tenant_id:
+                return None
+        # Canary leak guard on cache hit
+        from app.retrieval.graph_rag import tenant_canary_registry
+
+        leaked = tenant_canary_registry.scan_response_for_cross_tenant_leak(
+            active_tenant_id=expected_tenant_id,
+            retrieved_texts=[result.answer, *(h.candidate.content for h in hits)],
+        )
+        if leaked:
+            return None
+        return result, hits, data_source
 
     def get(self, key: str) -> tuple[EvidenceFirstResult, list[RetrievedEvidence], str] | None:
         if settings.redis_url:

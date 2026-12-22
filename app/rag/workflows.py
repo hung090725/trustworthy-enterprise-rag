@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import difflib
+import hashlib
 import re
 import threading
 import uuid
@@ -228,4 +229,152 @@ class HitlActionStore:
             return self._actions.get(action_id)
 
 
+@dataclass(frozen=True)
+class DurableHitlCheckpoint:
+    """LangGraph-aligned per-call HITL interrupt checkpoint with separated side-effect node."""
+
+    run_id: str
+    tenant_id: str
+    requester_user_id: str
+    tool_name: str
+    payload: dict[str, object]
+    review_generation: int
+    etag: str
+    idempotency_key: str
+    status: str  # interrupted_awaiting_review | approved_ready_to_execute | executed | rejected
+    next_node: str  # human_review | execute_side_effect | end
+    decision: str | None = None  # approve | edit | reject
+    reviewer_user_id: str | None = None
+    execution_result: dict[str, object] | None = None
+    created_at: str = ""
+    decided_at: str | None = None
+
+
+class DurableHitlWorkflowEngine:
+    """Enforces LangGraph node separation: `human_review` ONLY pauses/routes (`goto`),
+    while `execute_side_effect` runs strictly once behind an idempotency + If-Match gate."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._runs: dict[str, DurableHitlCheckpoint] = {}
+        self._executed_idempotency_keys: dict[str, dict[str, object]] = {}
+
+    @staticmethod
+    def _compute_etag(run_id: str, generation: int) -> str:
+        return hashlib.sha256(f"{run_id}:gen={generation}".encode("utf-8")).hexdigest()[:16]
+
+    def interrupt_for_review(
+        self,
+        *,
+        user: AuthenticatedUser,
+        tool_name: str,
+        payload: dict[str, object],
+        idempotency_key: str | None = None,
+    ) -> DurableHitlCheckpoint:
+        """Pause an external side-effecting tool call at `human_review` (per-call interrupt)."""
+        run_id = str(uuid.uuid4())
+        gen = 1
+        idem = (idempotency_key or "").strip() or f"{user.tenant_id}:{tool_name}:{run_id}"
+        cp = DurableHitlCheckpoint(
+            run_id=run_id,
+            tenant_id=user.tenant_id,
+            requester_user_id=user.user_id,
+            tool_name=tool_name.strip(),
+            payload=dict(payload),
+            review_generation=gen,
+            etag=self._compute_etag(run_id, gen),
+            idempotency_key=idem,
+            status="interrupted_awaiting_review",
+            next_node="human_review",
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+        with self._lock:
+            self._runs[run_id] = cp
+        return cp
+
+    def resume_human_review(
+        self,
+        *,
+        reviewer: AuthenticatedUser,
+        run_id: str,
+        decision: str,
+        if_match_etag: str,
+        edited_payload: dict[str, object] | None = None,
+        side_effect_executor=None,
+    ) -> DurableHitlCheckpoint:
+        """Resume interrupted workflow with If-Match concurrency check & strict node separation."""
+        clean_decision = decision.strip().lower()
+        if clean_decision not in {"approve", "edit", "reject"}:
+            raise ValueError("decision must be one of 'approve', 'edit', or 'reject'.")
+
+        with self._lock:
+            cp = self._runs.get(run_id)
+            if cp is None or cp.tenant_id != reviewer.tenant_id:
+                raise KeyError(f"HITL run '{run_id}' not found in current tenant.")
+            if cp.status != "interrupted_awaiting_review":
+                raise ValueError(f"HITL run '{run_id}' already finalized with status '{cp.status}'.")
+            if if_match_etag.strip() != cp.etag:
+                raise AuthorizationError("If-Match ETag mismatch: stale or replayed approval link rejected.")
+
+            final_payload = dict(edited_payload) if (clean_decision == "edit" and edited_payload) else dict(cp.payload)
+            next_gen = cp.review_generation + 1
+            now_iso = datetime.now(timezone.utc).isoformat()
+
+            if clean_decision == "reject":
+                rejected_cp = replace(
+                    cp,
+                    review_generation=next_gen,
+                    etag=self._compute_etag(run_id, next_gen),
+                    status="rejected",
+                    next_node="end",
+                    decision="reject",
+                    reviewer_user_id=reviewer.user_id,
+                    decided_at=now_iso,
+                )
+                self._runs[run_id] = rejected_cp
+                return rejected_cp
+
+            # Node 1 (human_review) transitions cleanly to Node 2 (execute_side_effect)
+            routed_cp = replace(
+                cp,
+                payload=final_payload,
+                review_generation=next_gen,
+                etag=self._compute_etag(run_id, next_gen),
+                status="approved_ready_to_execute",
+                next_node="execute_side_effect",
+                decision=clean_decision,
+                reviewer_user_id=reviewer.user_id,
+                decided_at=now_iso,
+            )
+            self._runs[run_id] = routed_cp
+
+        # Node 2 (execute_side_effect): runs outside human_review with idempotency lock
+        if side_effect_executor is not None:
+            return self.run_side_effect_node(run_id=run_id, executor=side_effect_executor)
+        return routed_cp
+
+    def run_side_effect_node(self, *, run_id: str, executor) -> DurableHitlCheckpoint:
+        """Execute side-effecting tool strictly once (guarded by idempotency_key)."""
+        with self._lock:
+            cp = self._runs.get(run_id)
+            if cp is None:
+                raise KeyError(f"HITL run '{run_id}' not found.")
+            if cp.idempotency_key in self._executed_idempotency_keys:
+                cached_out = self._executed_idempotency_keys[cp.idempotency_key]
+                done = replace(cp, status="executed", next_node="end", execution_result=dict(cached_out))
+                self._runs[run_id] = done
+                return done
+            if cp.next_node != "execute_side_effect":
+                raise ValueError(f"Run '{run_id}' is not routed to execute_side_effect (current={cp.next_node}).")
+            payload = dict(cp.payload)
+
+        exec_result = executor(cp.tool_name, payload)
+        with self._lock:
+            self._executed_idempotency_keys[cp.idempotency_key] = dict(exec_result)
+            done = replace(cp, status="executed", next_node="end", execution_result=dict(exec_result))
+            self._runs[run_id] = done
+            return done
+
+
 hitl_action_store = HitlActionStore()
+durable_hitl_engine = DurableHitlWorkflowEngine()

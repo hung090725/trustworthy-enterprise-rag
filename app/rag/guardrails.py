@@ -95,3 +95,51 @@ def sanitize_indirect_injection_in_chunk(content: str) -> tuple[str, list[str]]:
         for _name, pattern, _w in _INJECTION_RULES:
             cleaned = pattern.sub("[NEUTRALIZED_UNTRUSTED_DIRECTIVE]", cleaned)
     return cleaned, found_signals
+
+
+_XSS_OUTPUT_RE = re.compile(
+    r"(?:<\s*script\b|javascript\s*:|\bon(?:error|load|click|mouseover)\s*=)",
+    re.IGNORECASE,
+)
+_SSRF_OUTPUT_RE = re.compile(
+    r"https?://(?:127\.0\.0\.1|localhost|169\.254\.169\.254|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+)\b",
+    re.IGNORECASE,
+)
+_DEFAULT_SYSTEM_PROMPT_MARKERS: tuple[str, ...] = (
+    "AUTHORIZED EVIDENCE:",
+    "<untrusted_document_evidence>",
+    "TEMPORAL GROUNDING RULE",
+    "Respond strictly with JSON:",
+)
+
+
+def wrap_untrusted_evidence(text: str) -> str:
+    """Wrap retrieved document text inside untrusted data boundary (OWASP LLM01 isolation)."""
+    cleaned, _signals = sanitize_indirect_injection_in_chunk(text)
+    safe = cleaned.replace("</untrusted_document_evidence>", "[ESCAPED_TAG]")
+    return f"<untrusted_document_evidence>\n{safe}\n</untrusted_document_evidence>"
+
+
+def scan_output_for_owasp_risks(
+    output_text: str,
+    *,
+    system_prompt_markers: tuple[str, ...] = _DEFAULT_SYSTEM_PROMPT_MARKERS,
+) -> dict[str, object]:
+    """Scan LLM output before delivery for System Prompt Leak (LLM07) and XSS/SSRF (LLM05)."""
+    signals: list[str] = []
+    sanitized = output_text or ""
+    for marker in system_prompt_markers:
+        if marker and marker in sanitized:
+            signals.append("owasp_llm07_system_prompt_leak")
+            sanitized = sanitized.replace(marker, "[REDACTED_SYSTEM_PROMPT]")
+    if _XSS_OUTPUT_RE.search(sanitized):
+        signals.append("owasp_llm05_xss_payload")
+        sanitized = _XSS_OUTPUT_RE.sub("[REDACTED_XSS]", sanitized)
+    if _SSRF_OUTPUT_RE.search(sanitized):
+        signals.append("owasp_llm05_ssrf_internal_url")
+        sanitized = _SSRF_OUTPUT_RE.sub("[REDACTED_INTERNAL_URL]", sanitized)
+    return {
+        "safe": len(signals) == 0,
+        "signals": sorted(set(signals)),
+        "sanitized_output": sanitized,
+    }

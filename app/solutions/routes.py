@@ -7,7 +7,9 @@ from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from app.ai.llm_router import route_llm_4tier
 from app.core.exceptions import DocumentReadError
+from app.core.feature_flags import feature_flags
 from app.core.security import AuthenticatedUser
 from app.rag.service import resolve_request_user
 from app.solutions.civic_legal import (
@@ -16,6 +18,11 @@ from app.solutions.civic_legal import (
     chunk_vietnamese_legal_text,
     generate_civic_form_docx,
     query_civic_legal_temporal,
+)
+from app.solutions.enterprise_ops import (
+    calculate_three_tier_unit_economics,
+    evaluate_agent_action_safety,
+    scheduled_jobs_registry,
 )
 from app.solutions.household_tax import (
     TAX_CATEGORIES,
@@ -390,4 +397,78 @@ def sme_guard_roi_endpoint(
     return calculate_sme_saas_roi(
         staff_count=staff_count,
         foreign_seat_price_usd=foreign_seat_price_usd,
+    )
+
+
+# ==============================================================================
+# OPERATIONS & SUSTAINABILITY (FEATURE FLAGS, 4-TIER ROUTER, AGENT GATE, JOBS, 3-TIER ECON)
+# ==============================================================================
+
+
+class FourTierRouteRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=1500)
+    cache_hit: bool = Field(default=False)
+    prefer_local: bool = Field(default=False)
+    source_doc_count: int = Field(default=1, ge=1, le=20)
+
+
+class AgentSafetyCheckRequest(BaseModel):
+    action_name: str = Field(..., min_length=2, max_length=120)
+    target_host: str = Field(default="", max_length=255)
+
+
+@router.get("/ops/feature-flags", summary="Inspect active production feature flags (immature stubs OFF by default)")
+def get_production_feature_flags(_user: AuthenticatedUser = Depends(resolve_request_user)) -> dict[str, object]:
+    return {"feature_flags": feature_flags.to_dict()}
+
+
+@router.post("/ops/route-preview", summary="Simulate 4-Tier Intelligent LLM Router (Dec 2026 pricing, Gemini 2.5 retired)")
+def preview_four_tier_router(
+    payload: FourTierRouteRequest,
+    _user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    decision = route_llm_4tier(
+        payload.question,
+        cache_hit=payload.cache_hit,
+        prefer_local=payload.prefer_local,
+        source_doc_count=payload.source_doc_count,
+    )
+    return decision.to_dict()
+
+
+@router.post("/ops/agent-policy", summary="Evaluate Agent Allow / Ask (HITL) / Deny + SSRF egress guard")
+def check_agent_safety_policy(
+    payload: AgentSafetyCheckRequest,
+    _user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    return evaluate_agent_action_safety(payload.action_name, target_host=payload.target_host)
+
+
+@router.get("/ops/scheduled-jobs", summary="List proactive scheduled automation jobs (Tax, Vault, Legal, Debt)")
+def list_scheduled_jobs(_user: AuthenticatedUser = Depends(resolve_request_user)) -> dict[str, object]:
+    return {"jobs": scheduled_jobs_registry.list_jobs()}
+
+
+@router.post("/ops/scheduled-jobs/{job_id}/toggle", summary="Toggle active/paused state of a scheduled automation job")
+def toggle_scheduled_job(
+    job_id: str,
+    _user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    try:
+        job = scheduled_jobs_registry.toggle_job(job_id)
+    except KeyError as exc:
+        raise DocumentReadError(str(exc)) from exc
+    return {"status": "updated", "job": job}
+
+
+@router.get("/ops/unit-economics", summary="Calculate sustainable 3-tier business unit economics (Dec 2026 API pricing)")
+def get_three_tier_unit_economics(
+    free_users: int = Query(default=12000, ge=0, le=500000),
+    pro_users: int = Query(default=650, ge=0, le=100000),
+    sme_clients: int = Query(default=35, ge=0, le=10000),
+) -> dict[str, object]:
+    return calculate_three_tier_unit_economics(
+        free_users=free_users,
+        pro_users=pro_users,
+        sme_clients=sme_clients,
     )

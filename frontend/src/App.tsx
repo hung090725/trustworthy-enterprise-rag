@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { CivicLegalPanel, HouseholdTaxPanel } from "@/components/SolutionsPanels";
+import { RoadmapOpsPanel } from "@/components/RoadmapOpsPanel";
 import { PersonalVaultPanel, SmeGuardPanel } from "@/components/VaultAndSmePanels";
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Textarea } from "@/components/ui/primitives";
 
@@ -1126,7 +1127,9 @@ export default function App() {
 
           {/* TAB 4: SECURITY & LLMOPS */}
           {tab === "security" && (
-            <Card>
+            <div className="space-y-6">
+              <RoadmapOpsPanel authHeaders={authHeaders} />
+              <Card>
               <CardHeader className="border-b bg-muted/30">
                 <CardTitle>Zero-Trust Security, Evaluation &amp; Scale Observability</CardTitle>
                 <CardDescription>
@@ -1224,6 +1227,7 @@ export default function App() {
                 <pre className="max-h-96 overflow-auto rounded-lg border bg-muted/50 p-4 text-xs whitespace-pre-wrap">{secOut}</pre>
               </CardContent>
             </Card>
+            </div>
           )}
 
           {/* TAB 5: LOGIN */}

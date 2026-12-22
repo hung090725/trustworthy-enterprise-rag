@@ -5,13 +5,34 @@ from __future__ import annotations
 import base64
 from dataclasses import dataclass
 import hashlib
+import ipaddress
 import json
 import re
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 from app.core.security import AuthenticatedUser
 
 McpTier = Literal["allow", "ask", "deny"]
+
+# Egress allowlist for outbound MCP / Agent webhook calls (blocks SSRF & arbitrary exfiltration)
+MCP_EGRESS_ALLOWLIST: frozenset[str] = frozenset(
+    {
+        "localhost",
+        "127.0.0.1",
+        "openapi.zalo.me",
+        "generativelanguage.googleapis.com",
+        "maas.greennode.ai",
+    }
+)
+
+_PASSTHROUGH_HEADERS: frozenset[str] = frozenset(
+    {
+        "x-upstream-bearer",
+        "x-forwarded-authorization",
+        "x-token-passthrough",
+    }
+)
 
 # 3-Tier Governance Matrix: read-only tools are ALLOW; state-mutating/action tools require ASK (HITL).
 MCP_TOOL_TIERS: dict[str, McpTier] = {
@@ -174,3 +195,36 @@ def evaluate_mcp_tool_policy(
             reason="State-changing or workflow action requires Human-in-the-Loop (HITL) approval before execution.",
         )
     return McpPolicyDecision(tier="allow", reason="Read-only verified enterprise knowledge tool permitted.")
+
+
+def check_mcp_token_passthrough(headers: dict[str, str]) -> tuple[bool, str | None]:
+    """Reject forbidden upstream token passthrough headers on the MCP gateway."""
+    for k in headers:
+        if k.strip().lower() in _PASSTHROUGH_HEADERS:
+            return False, f"Forbidden MCP Token Passthrough header detected: '{k}'."
+    return True, None
+
+
+def validate_egress_target(target_url_or_host: str) -> tuple[bool, str]:
+    """Enforce egress allowlist and block SSRF attempts to private/link-local/metadata IPs."""
+    raw = target_url_or_host.strip()
+    if not raw:
+        return False, "Empty egress target."
+    parsed = urlparse(raw if "://" in raw else f"https://{raw}")
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return False, "Invalid egress hostname."
+
+    # Check if host is a literal IP address -> block private/link-local/cloud metadata (169.254.169.254, 10.x, etc.)
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        if host not in {"127.0.0.1"} and (
+            ip_obj.is_private or ip_obj.is_link_local or ip_obj.is_reserved or ip_obj.is_multicast
+        ):
+            return False, f"SSRF blocked: private/metadata IP '{host}' is forbidden."
+    except ValueError:
+        pass
+
+    if host not in MCP_EGRESS_ALLOWLIST:
+        return False, f"Egress host '{host}' is not in MCP_EGRESS_ALLOWLIST."
+    return True, f"Egress host '{host}' permitted."

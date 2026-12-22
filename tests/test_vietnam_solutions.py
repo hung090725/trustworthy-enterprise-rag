@@ -296,3 +296,55 @@ def test_sme_guard_loads_real_10_mock_docs_enforces_rls_and_computes_roi():
     roi = r_roi.json()
     assert 70.0 <= roi["savings_percent"] <= 90.0
     assert roi["annual_savings_vnd"] > 400_000_000
+
+
+# ------------------------------------------------------------------------------
+# GIAI ĐOẠN 1–4 OPERATIONS: 4-TIER ROUTER, FEATURE FLAGS, MCP EGRESS/PASSTHROUGH,
+# AGENT ALLOW/ASK/DENY, SCHEDULED JOBS & 3-TIER UNIT ECONOMICS (12/2026)
+# ------------------------------------------------------------------------------
+
+
+def test_four_tier_llm_router_feature_flags_mcp_ssrf_and_three_tier_economics():
+    from app.ai.llm_router import route_llm_4tier
+    from app.core.feature_flags import feature_flags
+    from app.mcp.security import check_mcp_token_passthrough, validate_egress_target
+
+    # 1. Feature flags disable experimental RAM stubs & legacy Gemini 2.5 by default
+    assert feature_flags.pgvector_iterative_scan is True
+    assert feature_flags.vietnamese_pii_redaction is True
+    assert feature_flags.experimental_graph_memory_ram is False
+    assert feature_flags.legacy_gemini_25_models is False
+
+    # 2. 4-Tier Router (Tier 0 Cache -> Tier 1 PII Local Ollama -> Tier 2 Cloud -> Tier 3 Frontier)
+    assert route_llm_4tier("Bất kỳ câu hỏi nào", cache_hit=True).tier == 0
+    r_pii = route_llm_4tier("Kiểm tra hợp đồng CCCD 056089004218 và SĐT 0914882910")
+    assert r_pii.tier == 1 and r_pii.pii_detected is True and "qwen3.5" in r_pii.model
+    r_t2 = route_llm_4tier("Chính sách nghỉ phép năm của công ty quy định như thế nào?")
+    assert r_t2.tier == 2 and "2.5" not in r_t2.model
+    r_t3 = route_llm_4tier("So sánh điều khoản phạt chậm thanh toán và phân tích rủi ro pháp lý hợp đồng này?")
+    assert r_t3.tier == 3 and "gemini-4" in r_t3.model
+
+    # 3. MCP No Token Passthrough & Egress Allowlist / SSRF Guard
+    ok_pt, _ = check_mcp_token_passthrough({"x-upstream-bearer": "leaked-token"})
+    assert ok_pt is False
+    assert validate_egress_target("https://openapi.zalo.me/v3.0/oa/message/cs")[0] is True
+    assert validate_egress_target("http://169.254.169.254/latest/meta-data/")[0] is False
+    assert validate_egress_target("https://evil-exfil.attacker.io")[0] is False
+
+    # 4. API endpoints for Agent Policy (DENY SSRF/bulk_delete), Scheduled Jobs & 3-Tier Economics
+    client = TestClient(app)
+    r_deny = client.post(
+        "/api/v1/solutions/ops/agent-policy",
+        json={"action_name": "db.bulk_delete", "target_host": "169.254.169.254"},
+    )
+    assert r_deny.status_code == 200
+    assert r_deny.json()["decision"] == "deny"
+
+    r_jobs = client.get("/api/v1/solutions/ops/scheduled-jobs")
+    assert r_jobs.status_code == 200 and len(r_jobs.json()["jobs"]) == 4
+
+    r_econ = client.get("/api/v1/solutions/ops/unit-economics?free_users=12000&pro_users=650&sme_clients=35")
+    assert r_econ.status_code == 200
+    econ = r_econ.json()
+    assert econ["sustainable"] is True
+    assert econ["consolidated_gross_margin_pct"] >= 50.0

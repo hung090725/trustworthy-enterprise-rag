@@ -799,36 +799,27 @@ document.addEventListener("DOMContentLoaded", () => {
   document.body.addEventListener("focusout", hideHelp);
 
   // Studio, Agentic Workflows & Zero-Trust UI bindings
-  function showToast(title, desc = "", variant = "info") {
-    const stack = document.getElementById("toastStack");
-    if (!stack) return;
+  const showToast = (title, desc = "", variant = "success") => {
+    const c = document.getElementById("toastContainer");
+    if (!c) return;
     const item = document.createElement("div");
-    item.className = `toast-item toast-${variant}`;
-    const tEl = document.createElement("div");
-    tEl.className = "toast-title";
-    tEl.textContent = title;
-    const dEl = document.createElement("div");
-    dEl.className = "toast-desc";
-    dEl.textContent = desc;
-    item.append(tEl);
-    if (desc) item.append(dEl);
-    stack.appendChild(item);
+    item.className = `toast-item ${variant}`;
+    const t = document.createElement("div");
+    t.className = "toast-title";
+    t.textContent = title;
+    const d = document.createElement("div");
+    d.className = "toast-desc";
+    d.textContent = desc;
+    item.append(t);
+    if (desc) item.append(d);
+    c.appendChild(item);
     setTimeout(() => {
       item.style.opacity = "0";
       item.style.transform = "translateY(8px)";
       item.style.transition = "opacity 0.2s ease, transform 0.2s ease";
       setTimeout(() => item.remove(), 220);
     }, 3400);
-  }
-  window.showRagToast = showToast;
-
-  const profSel = document.getElementById("profileSelect");
-  if (profSel) {
-    profSel.addEventListener("change", () => {
-      showToast("Đã chuyển Hồ sơ Quyền", "Hệ thống đang áp dụng RBAC mới.", "info");
-    });
-  }
-
+  };
   let lastHitlActionId = null;
   const bindClick = (id, fn) => {
     const el = document.getElementById(id);
@@ -861,6 +852,7 @@ document.addEventListener("DOMContentLoaded", () => {
       a.href = URL.createObjectURL(blob);
       a.download = "verified_report.docx";
       a.click();
+      showToast("Đã xuất báo cáo Word (.docx)", "File đã được tải về máy với đầy đủ trích dẫn nguồn.");
     }
   });
 
@@ -950,7 +942,9 @@ document.addEventListener("DOMContentLoaded", () => {
   bindClick("redTeamBtn", async () => {
     const out = document.getElementById("zeroTrustOut");
     const res = await fetch("/api/v1/admin/security/red-team", { method: "POST", headers: authHeaders() });
-    out.textContent = JSON.stringify(await res.json(), null, 2);
+    const d = await res.json();
+    out.textContent = JSON.stringify(d, null, 2);
+    showToast("Automated Red-Teaming hoàn tất", `Tỷ lệ chặn: ${Math.round((d.pass_rate || 0) * 100)}%`);
   });
 
   bindClick("isoExportBtn", async () => {

@@ -799,6 +799,36 @@ document.addEventListener("DOMContentLoaded", () => {
   document.body.addEventListener("focusout", hideHelp);
 
   // Studio, Agentic Workflows & Zero-Trust UI bindings
+  function showToast(title, desc = "", variant = "info") {
+    const stack = document.getElementById("toastStack");
+    if (!stack) return;
+    const item = document.createElement("div");
+    item.className = `toast-item toast-${variant}`;
+    const tEl = document.createElement("div");
+    tEl.className = "toast-title";
+    tEl.textContent = title;
+    const dEl = document.createElement("div");
+    dEl.className = "toast-desc";
+    dEl.textContent = desc;
+    item.append(tEl);
+    if (desc) item.append(dEl);
+    stack.appendChild(item);
+    setTimeout(() => {
+      item.style.opacity = "0";
+      item.style.transform = "translateY(8px)";
+      item.style.transition = "opacity 0.2s ease, transform 0.2s ease";
+      setTimeout(() => item.remove(), 220);
+    }, 3400);
+  }
+  window.showRagToast = showToast;
+
+  const profSel = document.getElementById("profileSelect");
+  if (profSel) {
+    profSel.addEventListener("change", () => {
+      showToast("Đã chuyển Hồ sơ Quyền", "Hệ thống đang áp dụng RBAC mới.", "info");
+    });
+  }
+
   let lastHitlActionId = null;
   const bindClick = (id, fn) => {
     const el = document.getElementById(id);

@@ -1,27 +1,27 @@
 :root {
-  --bg: #f4f6fb;
+  --bg: #fafafa;
   --surface: #ffffff;
-  --surface-alt: #f8fafc;
-  --sidebar-bg: #0f1f3d;
-  --sidebar-hover: rgba(255, 255, 255, 0.08);
-  --sidebar-active: #1d4ed8;
-  --primary: #1b365d;
-  --primary-hover: #142947;
-  --accent: #0f766e;
-  --text: #0f172a;
-  --muted: #475569;
-  --border: #e2e8f0;
-  --border-strong: #cbd5e1;
+  --surface-alt: #f4f4f5;
+  --sidebar-bg: #09090b;
+  --sidebar-hover: rgba(255, 255, 255, 0.06);
+  --sidebar-active: #27272a;
+  --primary: #18181b;
+  --primary-hover: #27272a;
+  --accent: #18181b;
+  --text: #09090b;
+  --muted: #71717a;
+  --border: #e4e4e7;
+  --border-strong: #d4d4d8;
   --ok-bg: #dcfce7;
-  --ok-fg: #166534;
+  --ok-fg: #15803d;
   --warn-bg: #fef3c7;
-  --warn-fg: #92400e;
+  --warn-fg: #b45309;
   --err-bg: #fee2e2;
-  --err-fg: #991b1b;
-  --info-bg: #dbeafe;
-  --info-fg: #1e40af;
-  --radius: 12px;
-  --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 4px 14px rgba(15, 23, 42, 0.03);
+  --err-fg: #b91c1c;
+  --info-bg: #f4f4f5;
+  --info-fg: #18181b;
+  --radius: 10px;
+  --shadow: 0 1px 2px rgba(9, 9, 11, 0.04), 0 1px 3px rgba(9, 9, 11, 0.05);
 }
 
 * {
@@ -663,7 +663,65 @@ button:active {
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
-  border: 1px solid #1e293b;
+  border: 1px solid #27272a;
+}
+
+/* shadcn/ui Sonner-style Toast Stack */
+@keyframes toastSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.toast-stack {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 9998;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 360px;
+  pointer-events: none;
+}
+
+.toast-item {
+  pointer-events: auto;
+  background: #ffffff;
+  color: #09090b;
+  border: 1px solid #e4e4e7;
+  border-radius: 10px;
+  padding: 12px 14px;
+  box-shadow: 0 10px 30px rgba(9, 9, 11, 0.12);
+  animation: toastSlideIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+  font-size: 13px;
+}
+
+.toast-item.toast-success {
+  border-left: 4px solid #16a34a;
+}
+
+.toast-item.toast-error {
+  border-left: 4px solid #dc2626;
+}
+
+.toast-item.toast-info {
+  border-left: 4px solid #18181b;
+}
+
+.toast-title {
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.toast-desc {
+  color: #71717a;
+  font-size: 12px;
 }
 
 @media (max-width: 960px) {

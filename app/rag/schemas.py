@@ -52,11 +52,18 @@ class VerifyClaimsResponse(BaseModel):
     source_count: int = 0
 
 
+class ConversationTurnSchema(BaseModel):
+    role: str = Field(..., pattern="^(user|assistant)$")
+    content: str = Field(..., min_length=1, max_length=4000)
+
+
 class AskRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
     top_k: int = Field(default=3, ge=1, le=10)
     use_db: bool = Field(default=False, description="Query PostgreSQL + pgvector instead of in-memory demo corpus")
     tenant_slug: str = Field(default="abc-corp", min_length=1, max_length=64)
+    conversation_id: str | None = Field(default=None, max_length=64, description="Optional existing conversation ID for multi-turn context")
+    history: list[ConversationTurnSchema] = Field(default_factory=list, max_length=12, description="Optional recent turns for query rewriting")
 
     @field_validator("question")
     @classmethod
@@ -87,6 +94,7 @@ class AskResponse(VerifyClaimsResponse):
     active_department: str | None = None
     conversation_id: str | None = None
     message_id: str | None = None
+    rewritten_question: str | None = None
 
 
 class FeedbackRequest(BaseModel):
@@ -100,6 +108,29 @@ class FeedbackRequest(BaseModel):
         if value not in (-1, 1):
             raise ValueError("rating must be 1 or -1")
         return value
+
+
+class DocumentDiffRequest(BaseModel):
+    old_label: str = Field(default="Phiên bản 2026", min_length=1, max_length=120)
+    new_label: str = Field(default="Phiên bản 2027", min_length=1, max_length=120)
+    old_text: str = Field(..., min_length=1, max_length=50000)
+    new_text: str = Field(..., min_length=1, max_length=50000)
+
+
+class ComplianceAuditRequest(BaseModel):
+    draft_text: str = Field(..., min_length=1, max_length=20000)
+    top_k: int = Field(default=3, ge=1, le=10)
+
+
+class HitlDraftRequest(BaseModel):
+    action_type: str = Field(..., pattern="^(it_helpdesk_ticket|leave_request)$")
+    title: str = Field(..., min_length=3, max_length=200)
+    payload: dict[str, object] = Field(default_factory=dict)
+
+
+class HitlConfirmRequest(BaseModel):
+    decision: str = Field(..., pattern="^(approve|reject)$")
+    comment: str | None = Field(default=None, max_length=500)
 
 
 class DemoProfileSchema(BaseModel):

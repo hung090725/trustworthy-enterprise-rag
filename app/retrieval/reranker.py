@@ -111,3 +111,68 @@ class SemanticCrossReranker:
             return [replace(item, rank=idx) for idx, (_s, item) in enumerate(limited, start=1)]
         except Exception:
             return self._lexical_fallback.rerank(query, candidates, top_k=top_k)
+
+
+class CrossEncoderApiReranker:
+    """Multilingual Cross-Encoder reranker client (e.g. BAAI/bge-reranker-v2-m3 via TEI/Jina/vLLM).
+
+    Calls POST {endpoint_url} with {model, query, documents, top_n} and falls back cleanly
+    to LexicalPhraseReranker if the external reranker service is unavailable.
+    """
+
+    def __init__(
+        self,
+        *,
+        endpoint_url: str,
+        model: str = "BAAI/bge-reranker-v2-m3",
+        api_key: str = "",
+        timeout_seconds: float = 5.0,
+        http_client=None,
+    ) -> None:
+        self.endpoint_url = endpoint_url.strip()
+        self.model = model
+        self.api_key = api_key.strip()
+        self.timeout_seconds = timeout_seconds
+        self._http_client = http_client
+        self._fallback = LexicalPhraseReranker()
+
+    def rerank(
+        self,
+        query: str,
+        candidates: Sequence[RetrievedEvidence],
+        *,
+        top_k: int | None = None,
+    ) -> list[RetrievedEvidence]:
+        if not candidates or not self.endpoint_url:
+            return self._fallback.rerank(query, candidates, top_k=top_k)
+        try:
+            import httpx
+
+            client = self._http_client or httpx.Client(timeout=self.timeout_seconds, trust_env=False)
+            headers = {"Content-Type": "application/json"}
+            if self.api_key:
+                headers["Authorization"] = f"Bearer {self.api_key}"
+            resp = client.post(
+                self.endpoint_url,
+                headers=headers,
+                json={
+                    "model": self.model,
+                    "query": query,
+                    "documents": [c.candidate.content for c in candidates],
+                    "top_n": top_k or len(candidates),
+                },
+            )
+            resp.raise_for_status()
+            results = resp.json().get("results", [])
+            ordered: list[RetrievedEvidence] = []
+            seen_idx: set[int] = set()
+            for row in sorted(results, key=lambda r: -float(r.get("relevance_score", 0.0))):
+                idx = int(row["index"])
+                if 0 <= idx < len(candidates) and idx not in seen_idx:
+                    seen_idx.add(idx)
+                    ordered.append(replace(candidates[idx], rank=len(ordered) + 1))
+            if ordered:
+                return ordered[:top_k] if top_k else ordered
+        except Exception:
+            pass
+        return self._fallback.rerank(query, candidates, top_k=top_k)

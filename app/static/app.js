@@ -138,6 +138,9 @@ async function loadChatHistory() {
   } catch {}
 }
 
+let ACTIVE_CONVERSATION_ID = null;
+let RECENT_TURNS = [];
+
 async function askQuestion() {
   const q = document.getElementById("questionInput").value.trim();
   const box = document.getElementById("askResult");
@@ -156,6 +159,8 @@ async function askQuestion() {
       top_k: 3,
       use_db: document.getElementById("useDbToggle").checked,
       tenant_slug: p.tenant_slug,
+      conversation_id: ACTIVE_CONVERSATION_ID,
+      history: RECENT_TURNS.slice(-6),
     });
     const res = await fetch("/api/v1/rag/ask/stream", {
       method: "POST",
@@ -211,6 +216,9 @@ async function askQuestion() {
       box.innerHTML = '<div class="muted" style="margin-top:12px">Không nhận được dữ liệu phản hồi.</div>';
       return;
     }
+    if (data.conversation_id) ACTIVE_CONVERSATION_ID = data.conversation_id;
+    RECENT_TURNS.push({ role: "user", content: q }, { role: "assistant", content: data.answer || "" });
+    if (RECENT_TURNS.length > 12) RECENT_TURNS = RECENT_TURNS.slice(-12);
     const pillCls = data.status === "verified" ? "pill-verified" : "pill-insufficient";
     const claimsHtml = (data.verified_claims || [])
       .map(

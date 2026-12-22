@@ -23,17 +23,23 @@ from app.rag.evidence_first import (
     _compose_result,
     verify_claims_against_evidence,
 )
-from app.rag.history import list_chat_history, save_message_feedback, save_rag_interaction
+from app.rag.history import get_conversation_turns, list_chat_history, save_message_feedback, save_rag_interaction
+from app.rag.query_rewriter import ConversationTurn
 from app.rag.schemas import (
     AskRequest,
     AskResponse,
+    ComplianceAuditRequest,
     DemoProfileSchema,
+    DocumentDiffRequest,
     FeedbackRequest,
+    HitlConfirmRequest,
+    HitlDraftRequest,
     RetrievedEvidenceSchema,
     VerifiedCitationSchema,
     VerifyClaimsRequest,
     VerifyClaimsResponse,
 )
+from app.rag.workflows import compare_document_versions, hitl_action_store, run_compliance_audit
 from app.rag.service import (
     DEMO_PROFILES,
     _resolve_tenant_row,
@@ -164,18 +170,21 @@ def _build_ask_response(
                         user=db_user,
                         question=payload.question,
                         result=result,
+                        conversation_id=payload.conversation_id,
                     )
         except Exception:
             pass
 
+    rewritten_q = result.question if result.question != payload.question.strip() else None
     return AskResponse(
         **_result_fields(result),
         data_source=data_source,
         active_tenant=user.tenant_id,
         active_role=user.role,
         active_department=user.department,
-        conversation_id=conv_id,
+        conversation_id=conv_id or payload.conversation_id,
         message_id=msg_id,
+        rewritten_question=rewritten_q,
         retrieved_evidence=[
             RetrievedEvidenceSchema(
                 evidence_id=hit.candidate.evidence_id,
@@ -191,6 +200,30 @@ def _build_ask_response(
             for hit in hits
         ],
     )
+
+
+def _resolve_history_turns(payload: AskRequest, user: AuthenticatedUser) -> list[ConversationTurn]:
+    turns = [ConversationTurn(role=t.role, content=t.content) for t in payload.history]
+    if not turns and payload.conversation_id and payload.use_db and settings.database_url:
+        try:
+            SessionLocal = get_session_factory()
+            with SessionLocal() as session:
+                tenant = _resolve_tenant_row(session, user, payload.tenant_slug)
+                if tenant is not None:
+                    db_user = AuthenticatedUser(
+                        user_id=user.user_id,
+                        tenant_id=str(tenant.id),
+                        role=user.role,
+                        department=user.department,
+                        email=user.email,
+                    )
+                    db_turns = get_conversation_turns(
+                        session, user=db_user, conversation_id=payload.conversation_id
+                    )
+                    turns = [ConversationTurn(role=r["role"], content=r["content"]) for r in db_turns]
+        except Exception:
+            pass
+    return turns
 
 
 @router.post(
@@ -211,6 +244,7 @@ def ask_endpoint(
     llm: LLMProvider = Depends(get_llm),
 ) -> AskResponse:
     """Answer only from evidence the caller may read; unverified claims are never returned as answer."""
+    turns = _resolve_history_turns(payload, user)
     result, hits, data_source = ask_question(
         question=payload.question,
         top_k=payload.top_k,
@@ -220,6 +254,7 @@ def ask_endpoint(
         use_db=payload.use_db,
         tenant_slug=payload.tenant_slug,
         use_cache=True,
+        conversation_history=turns,
     )
     return _build_ask_response(
         payload=payload,
@@ -249,6 +284,7 @@ def ask_stream_endpoint(
 
     def _run() -> None:
         try:
+            turns = _resolve_history_turns(payload, user)
             result, hits, data_source = ask_question(
                 question=payload.question,
                 top_k=payload.top_k,
@@ -261,6 +297,7 @@ def ask_stream_endpoint(
                 on_stage=lambda stage, message: events.put(
                     _sse_frame("status", {"stage": stage, "message": message})
                 ),
+                conversation_history=turns,
             )
             events.put(_sse_frame("status", {"stage": "verifying", "message": "Đã hoàn tất kiểm chứng trích dẫn."}))
             resp = _build_ask_response(
@@ -291,6 +328,65 @@ def ask_stream_endpoint(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post("/workflows/diff", summary="Compare two policy/contract versions and analyze numeric/clause impact")
+def diff_versions_endpoint(
+    payload: DocumentDiffRequest,
+    _user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    return compare_document_versions(
+        old_label=payload.old_label,
+        new_label=payload.new_label,
+        old_text=payload.old_text,
+        new_text=payload.new_text,
+    )
+
+
+@router.post("/workflows/compliance-audit", summary="Audit a draft policy against authorized enterprise rules")
+def compliance_audit_endpoint(
+    payload: ComplianceAuditRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+    corpus: tuple[EvidenceCandidate, ...] = Depends(get_corpus),
+) -> dict[str, object]:
+    return run_compliance_audit(
+        draft_text=payload.draft_text,
+        user=user,
+        candidates=corpus,
+        top_k=payload.top_k,
+    )
+
+
+@router.post("/workflows/actions/draft", summary="Create a Human-in-the-Loop draft action (never executed without approval)")
+def draft_hitl_action_endpoint(
+    payload: HitlDraftRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    rec = hitl_action_store.create_draft(
+        user=user,
+        action_type=payload.action_type,
+        title=payload.title,
+        payload=payload.payload,
+    )
+    return asdict(rec)
+
+
+@router.post("/workflows/actions/{action_id}/confirm", summary="Approve or reject a pending HITL draft action")
+def confirm_hitl_action_endpoint(
+    action_id: str,
+    payload: HitlConfirmRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    try:
+        rec = hitl_action_store.confirm(
+            user=user,
+            action_id=action_id,
+            decision=payload.decision,
+            comment=payload.comment,
+        )
+        return asdict(rec)
+    except KeyError as exc:
+        raise DocumentReadError(str(exc)) from exc
 
 
 @router.get("/history", summary="List persisted RAG chat history for current tenant/user")

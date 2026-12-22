@@ -24,6 +24,7 @@ from app.db.session import get_read_session_factory, get_session_factory
 from app.evaluation.metrics import build_mock_corpus_candidates
 from app.rag.cache import rag_answer_cache
 from app.rag.evidence_first import EvidenceFirstResult, answer_with_evidence_verification
+from app.rag.query_rewriter import ConversationTurn, rewrite_conversational_query
 from app.retrieval.hybrid import EvidenceCandidate, RetrievedEvidence, retrieve_authorized_hybrid
 from app.retrieval.reranker import LexicalPhraseReranker
 
@@ -248,11 +249,20 @@ def ask_question(
     embedder: EmbeddingProvider | None = None,
     use_cache: bool = False,
     on_stage: Callable[[str, str], None] | None = None,
+    conversation_history: list[ConversationTurn] | None = None,
 ) -> tuple[EvidenceFirstResult, list[RetrievedEvidence], str]:
     """Retrieve only authorized evidence, then generate and verify atomic claims."""
     def _emit(stage: str, msg: str) -> None:
         if on_stage is not None:
             on_stage(stage, msg)
+
+    effective_question = (
+        rewrite_conversational_query(question, conversation_history, llm=llm)
+        if conversation_history
+        else question
+    )
+    if effective_question != question.strip():
+        _emit("rewriting", f"Đã bổ sung ngữ cảnh hội thoại: {effective_question}")
 
     cache_key = ""
     if use_cache:
@@ -263,7 +273,7 @@ def ask_question(
             department=user.department,
             use_db=use_db,
             top_k=top_k,
-            question=question,
+            question=effective_question,
             llm_key=getattr(llm, "llm_model", type(llm).__name__),
             tenant_version=rag_answer_cache.get_tenant_version(scope_tenant),
         )
@@ -287,7 +297,7 @@ def ask_question(
         pushed = _search_db_pgvector_bounded(
             user=user,
             tenant_slug=tenant_slug,
-            question=question,
+            question=effective_question,
             top_k=top_k,
             embedder=active_embedder,
         )
@@ -298,7 +308,7 @@ def ask_question(
             if active_candidates:
                 t_emb = time.perf_counter()
                 try:
-                    query_embedding = embedding_circuit_breaker.call(lambda: active_embedder.embed([question])[0])
+                    query_embedding = embedding_circuit_breaker.call(lambda: active_embedder.embed([effective_question])[0])
                     metrics_collector.record_embedding((time.perf_counter() - t_emb) * 1000.0, error=False)
                 except (AIProviderError, CircuitOpenError) as exc:
                     metrics_collector.record_embedding((time.perf_counter() - t_emb) * 1000.0, error=True)
@@ -311,7 +321,7 @@ def ask_question(
     if hits is None:
         hits = retrieve_authorized_hybrid(
             user=effective_user,
-            query=question,
+            query=effective_question,
             candidates=active_candidates,
             query_embedding=query_embedding,
             top_k=max(top_k * 2, top_k),
@@ -320,7 +330,7 @@ def ask_question(
         )
     _emit("reranking", "Đang xếp hạng lại bằng chứng liên quan nhất...")
     try:
-        hits = LexicalPhraseReranker().rerank(question, hits, top_k=top_k)
+        hits = LexicalPhraseReranker().rerank(effective_question, hits, top_k=top_k)
     except Exception:
         # Graceful fallback to Hybrid RRF order if reranker fails
         hits = hits[:top_k]
@@ -330,7 +340,7 @@ def ask_question(
     t_llm = time.perf_counter()
     try:
         result = llm_circuit_breaker.call(
-            lambda: answer_with_evidence_verification(question=question, evidence=evidence, llm=llm)
+            lambda: answer_with_evidence_verification(question=effective_question, evidence=evidence, llm=llm)
         )
         metrics_collector.record_llm((time.perf_counter() - t_llm) * 1000.0, error=False)
     except (AIProviderError, CircuitOpenError) as exc:

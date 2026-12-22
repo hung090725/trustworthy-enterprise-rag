@@ -96,6 +96,32 @@ def save_rag_interaction(
     return str(conv.id), str(assistant_msg.id)
 
 
+def get_conversation_turns(
+    session: Session,
+    *,
+    user: AuthenticatedUser,
+    conversation_id: str,
+    limit: int = 6,
+) -> list[dict[str, str]]:
+    """Fetch recent (role, content) turns for a conversation strictly isolated by tenant_id."""
+    tid = _opt_uuid(user.tenant_id)
+    cid = _opt_uuid(conversation_id)
+    if tid is None or cid is None:
+        return []
+    _bind_pg_rls(session, tid)
+    rows = session.execute(
+        select(Message)
+        .join(Conversation, Conversation.id == Message.conversation_id)
+        .where(
+            Message.tenant_id == tid,
+            Message.conversation_id == cid,
+        )
+        .order_by(Message.created_at.desc())
+        .limit(max(1, limit))
+    ).scalars().all()
+    return [{"role": r.role, "content": r.content} for r in reversed(rows)]
+
+
 def list_chat_history(
     session: Session,
     *,

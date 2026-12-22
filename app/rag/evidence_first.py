@@ -368,11 +368,12 @@ def verify_claims_against_evidence(
             )
             continue
 
-        # Reject fabricated numeric claims whose numbers do not appear in the source chunk
+        # Reject fabricated numeric claims whose numbers do not appear in the quoted/source chunk
         stmt_numbers = {num.replace(",", ".") for num, _u in _NUMERIC_CLAIM_RE.findall(claim.statement)}
         if stmt_numbers:
+            norm_quote = claim.quote.replace(",", ".")
             norm_chunk = source_chunk.content.replace(",", ".")
-            if any(num not in norm_chunk for num in stmt_numbers):
+            if any((num not in norm_quote and num not in norm_chunk) for num in stmt_numbers):
                 rejected.append(
                     CitationVerification(
                         statement=claim.statement,
@@ -387,6 +388,26 @@ def verify_claims_against_evidence(
                     )
                 )
                 continue
+
+        # NLI Polarity Entailment check between statement and verbatim quote
+        neg_re = re.compile(r"\b(?:không|chưa|cấm|nghiêm cấm|từ chối|not|never|prohibited)\b", re.IGNORECASE)
+        stmt_neg = bool(neg_re.search(claim.statement))
+        quote_neg = bool(neg_re.search(claim.quote))
+        if stmt_neg != quote_neg:
+            rejected.append(
+                CitationVerification(
+                    statement=claim.statement,
+                    evidence_id=claim.evidence_id,
+                    quote=claim.quote,
+                    verified=False,
+                    reason="claim_polarity_contradicts_quote",
+                    document_id=source_chunk.document_id,
+                    document_version_id=source_chunk.document_version_id,
+                    source_file=source_chunk.source_file,
+                    chunk_index=source_chunk.chunk_index,
+                )
+            )
+            continue
 
         local_start, local_end = span
         abs_start = source_chunk.start_position + local_start

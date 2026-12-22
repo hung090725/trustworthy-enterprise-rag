@@ -3,7 +3,16 @@
 from fastapi import APIRouter, Depends, Header, Request
 
 from app.ai.ollama_client import LLMProvider
-from app.channels import SUPPORTED_CHANNELS, format_channel_reply, parse_channel_message, verify_hmac_sha256
+from app.channels import (
+    SUPPORTED_CHANNELS,
+    channel_replay_guard,
+    extract_channel_event_id,
+    format_channel_reply,
+    parse_channel_message,
+    verify_hmac_sha256,
+    verify_slack_v0_signature,
+    verify_telegram_secret_token,
+)
 from app.core.exceptions import AuthenticationError, DocumentReadError
 from app.core.security import AuthenticatedUser
 from app.rag.service import ask_question, get_corpus, get_llm, resolve_request_user
@@ -23,6 +32,8 @@ async def channel_webhook_endpoint(
     request: Request,
     x_webhook_secret: str | None = Header(default=None, alias="X-Webhook-Secret"),
     x_slack_signature: str | None = Header(default=None, alias="X-Slack-Signature"),
+    x_slack_timestamp: str | None = Header(default=None, alias="X-Slack-Request-Timestamp"),
+    x_telegram_secret: str | None = Header(default=None, alias="X-Telegram-Bot-Api-Secret-Token"),
     user: AuthenticatedUser = Depends(resolve_request_user),
     corpus: tuple[EvidenceCandidate, ...] = Depends(get_corpus),
     llm: LLMProvider = Depends(get_llm),
@@ -33,12 +44,23 @@ async def channel_webhook_endpoint(
 
     raw_body = await request.body()
     if x_slack_signature and x_webhook_secret:
-        if not verify_hmac_sha256(x_webhook_secret, raw_body, x_slack_signature, prefix="v0="):
+        if x_slack_timestamp:
+            if not verify_slack_v0_signature(x_webhook_secret, x_slack_timestamp, raw_body, x_slack_signature):
+                raise AuthenticationError("Invalid or expired Slack v0 webhook signature.")
+        elif not verify_hmac_sha256(x_webhook_secret, raw_body, x_slack_signature, prefix="v0="):
             raise AuthenticationError("Invalid Slack webhook signature.")
+
+    if ch == "telegram" and x_telegram_secret and x_webhook_secret:
+        if not verify_telegram_secret_token(x_webhook_secret, x_telegram_secret):
+            raise AuthenticationError("Invalid Telegram webhook secret token.")
 
     payload = await request.json()
     if ch == "slack" and payload.get("type") == "url_verification":
         return {"challenge": payload.get("challenge", "")}
+
+    event_id = extract_channel_event_id(ch, payload)
+    if event_id and channel_replay_guard.is_duplicate_and_record(ch, event_id):
+        return {"status": "duplicate_ignored", "channel": ch, "event_id": event_id}
 
     _sender_id, question = parse_channel_message(ch, payload)
     if not question:

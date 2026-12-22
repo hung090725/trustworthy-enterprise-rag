@@ -25,8 +25,15 @@ from app.solutions.household_tax import (
     parse_invoice_from_text,
     query_tax_regulations_temporal,
 )
+from app.solutions.personal_vault import VAULT_CATEGORIES, personal_vault_store
+from app.solutions.sme_guard import (
+    SME_ROLE_PROFILES,
+    ask_sme_guard,
+    calculate_sme_saas_roi,
+    list_sme_documents_for_role,
+)
 
-router = APIRouter(prefix="/api/v1/solutions", tags=["Vietnam Applied AI Suites (Gói 1 & Gói 2)"])
+router = APIRouter(prefix="/api/v1/solutions", tags=["Vietnam Applied AI Suites (Gói 1–4)"])
 
 
 # ==============================================================================
@@ -240,4 +247,147 @@ def download_civic_form_docx(
         content=docx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         headers={"Content-Disposition": f'attachment; filename="{safe_filename}"'},
+    )
+
+
+# ==============================================================================
+# GÓI 3 — PERSONAL LIFE VAULT (TỦ HỒ SƠ GIA ĐÌNH & HỌC TẬP RIÊNG TƯ)
+# ==============================================================================
+
+
+class VaultAddDocumentRequest(BaseModel):
+    title: str = Field(..., min_length=2, max_length=200)
+    category: str = Field(default="property")
+    owner: str = Field(default="Thành viên gia đình", max_length=140)
+    content: str = Field(..., min_length=5, max_length=15000)
+    clause: str = Field(default="Trang 1 — Nội dung số hóa", max_length=180)
+    expiry_date: str | None = Field(default=None)
+    reminder_note: str = Field(default="", max_length=300)
+    encrypted: bool = Field(default=True)
+
+
+class VaultAskRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=1000)
+    include_encrypted: bool = Field(default=True)
+    mask_sensitive: bool = Field(default=True)
+
+
+@router.get("/vault/documents", summary="List Personal Life Vault documents & upcoming renewal radar")
+def list_vault_documents(
+    category: str = Query(default="all"),
+    mask_sensitive: bool = Query(default=True),
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    out = personal_vault_store.list_documents(
+        user.tenant_id,
+        category=category,
+        mask_sensitive=mask_sensitive,
+    )
+    out["categories"] = VAULT_CATEGORIES
+    return out
+
+
+@router.post("/vault/documents", summary="Add a family/study record to Personal Life Vault")
+def add_vault_document(
+    payload: VaultAddDocumentRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    doc = personal_vault_store.add_document(
+        tenant_id=user.tenant_id,
+        title=payload.title,
+        category=payload.category,
+        owner=payload.owner,
+        content=payload.content,
+        clause=payload.clause,
+        expiry_date=payload.expiry_date,
+        reminder_note=payload.reminder_note,
+        encrypted=payload.encrypted,
+    )
+    return {"status": "saved", "document": doc.to_dict(mask_sensitive=True)}
+
+
+@router.post("/vault/documents/upload", summary="Snap/upload family document image or PDF for OCR into Vault")
+async def upload_vault_document_ocr(
+    file: UploadFile = File(...),
+    title: str = Form(default=""),
+    category: str = Form(default="property"),
+    owner: str = Form(default="Thành viên gia đình"),
+    expiry_date: str | None = Form(default=None),
+    reminder_note: str = Form(default=""),
+    encrypted: bool = Form(default=True),
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    raw_bytes = await file.read()
+    filename = file.filename or "vault_scan.jpg"
+    doc = personal_vault_store.add_document_from_image(
+        tenant_id=user.tenant_id,
+        raw_bytes=raw_bytes,
+        filename=filename,
+        title=title or filename,
+        category=category,
+        owner=owner,
+        expiry_date=expiry_date,
+        reminder_note=reminder_note,
+        encrypted=encrypted,
+    )
+    return {"status": "ocr_saved", "document": doc.to_dict(mask_sensitive=True)}
+
+
+@router.post("/vault/ask", summary="Ask Personal Life Vault with page-level citations & medical disclaimer")
+def ask_personal_vault(
+    payload: VaultAskRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    return personal_vault_store.ask(
+        tenant_id=user.tenant_id,
+        question=payload.question,
+        include_encrypted=payload.include_encrypted,
+        mask_sensitive=payload.mask_sensitive,
+    )
+
+
+# ==============================================================================
+# GÓI 4 — SME KNOWLEDGE & COMPLIANCE AI (10 TÀI LIỆU MẪU + RLS + ZALO CSKH + ROI)
+# ==============================================================================
+
+
+class SmeGuardAskRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=1000)
+    role_id: str = Field(default="sales")
+
+
+@router.get("/sme-guard/roles", summary="List SME department RLS role profiles")
+def list_sme_guard_roles() -> dict[str, object]:
+    return {"roles": list(SME_ROLE_PROFILES.values())}
+
+
+@router.get("/sme-guard/documents", summary="List the real 10 data/mock_documents/ files with RLS status per role")
+def list_sme_guard_documents(
+    role_id: str = Query(default="sales"),
+    _user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    return list_sme_documents_for_role(role_id)
+
+
+@router.post("/sme-guard/ask", summary="Query SME internal or public_cs documents under strict RLS & Law 91/2025 audit")
+def ask_sme_guard_endpoint(
+    payload: SmeGuardAskRequest,
+    user: AuthenticatedUser = Depends(resolve_request_user),
+) -> dict[str, object]:
+    return ask_sme_guard(
+        tenant_id=user.tenant_id,
+        actor_id=user.user_id,
+        role_id=payload.role_id,
+        question=payload.question,
+    )
+
+
+@router.get("/sme-guard/roi", summary="Calculate 70%-85% direct annual SaaS cost savings for Vietnam SMEs")
+def sme_guard_roi_endpoint(
+    staff_count: int = Query(default=65, ge=5, le=5000),
+    foreign_seat_price_usd: float = Query(default=25.0, ge=5.0, le=200.0),
+) -> dict[str, object]:
+    return calculate_sme_saas_roi(
+        staff_count=staff_count,
+        foreign_seat_price_usd=foreign_seat_price_usd,
     )

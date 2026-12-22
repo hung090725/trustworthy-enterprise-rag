@@ -197,3 +197,102 @@ def test_civic_legal_api_generates_ready_to_print_two_tier_word_form():
     assert "Trần Thị Mai" in full_text
     assert "Phường Cầu Giấy, Thành phố Hà Nội" in full_text
     assert "2 cấp" in full_text
+
+
+# ------------------------------------------------------------------------------
+# GÓI 3 — PERSONAL LIFE VAULT (TỦ HỒ SƠ GIA ĐÌNH & HỌC TẬP RIÊNG TƯ)
+# ------------------------------------------------------------------------------
+
+
+def test_personal_vault_reminders_pii_masking_lock_and_mandatory_medical_disclaimer():
+    from app.solutions.personal_vault import MEDICAL_DISCLAIMER_VI, personal_vault_store
+
+    client = TestClient(app)
+
+    # 1. List documents with PII masked + urgent renewal radar (<= 30 days)
+    r_list = client.get(
+        "/api/v1/solutions/vault/documents?mask_sensitive=true",
+        headers={"X-Demo-Tenant": "tenant-vault-demo", "X-Demo-Role": "employee"},
+    )
+    assert r_list.status_code == 200
+    body = r_list.json()
+    assert body["total_documents"] >= 6
+    assert body["urgent_reminders_count"] >= 2
+    # CCCD 056089004218 must be masked by Law 91/2025 PII engine
+    assert "056089004218" not in str(body["documents"])
+
+    # 2. Query medical record -> MUST return mandatory doctor disclaimer
+    r_med = client.post(
+        "/api/v1/solutions/vault/ask",
+        headers={"X-Demo-Tenant": "tenant-vault-demo", "X-Demo-Role": "employee"},
+        json={"question": "Mốc khám sức khỏe gần nhất và chỉ số cholesterol?", "include_encrypted": True},
+    )
+    assert r_med.status_code == 200
+    med_body = r_med.json()
+    assert med_body["status"] == "verified"
+    assert med_body["medical_disclaimer"] == MEDICAL_DISCLAIMER_VI
+    assert "bác sĩ" in med_body["answer"].lower()
+
+    # 3. Locked vault (include_encrypted=False) must NOT expose encrypted mortgage contract
+    r_locked = client.post(
+        "/api/v1/solutions/vault/ask",
+        headers={"X-Demo-Tenant": "tenant-vault-demo", "X-Demo-Role": "employee"},
+        json={"question": "Phí phạt trả nợ trước hạn vay mua căn hộ?", "include_encrypted": False},
+    )
+    assert r_locked.status_code == 200
+    assert r_locked.json()["status"] == "insufficient_evidence"
+
+    # 4. Direct image OCR stub into vault
+    valid_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    saved = personal_vault_store.add_document_from_image(
+        tenant_id="tenant-vault-demo",
+        raw_bytes=valid_png,
+        filename="phieu_bao_hanh.png",
+        title="Phiếu bảo hành máy lạnh",
+        category="vehicle",
+        ocr_fn=lambda _b, _n: "Bảo hành chính hãng 24 tháng, máy nén 5 năm.",
+    )
+    assert saved.category == "vehicle"
+
+
+# ------------------------------------------------------------------------------
+# GÓI 4 — SME KNOWLEDGE & COMPLIANCE AI (10 TÀI LIỆU MẪU + RLS + ZALO + ROI)
+# ------------------------------------------------------------------------------
+
+
+def test_sme_guard_loads_real_10_mock_docs_enforces_rls_and_computes_roi():
+    client = TestClient(app)
+
+    # 1. Admin sees all 10 real files in data/mock_documents/
+    r_admin = client.get("/api/v1/solutions/sme-guard/documents?role_id=admin")
+    assert r_admin.status_code == 200
+    assert r_admin.json()["total_documents"] == 10
+    assert r_admin.json()["allowed_documents"] == 10
+
+    # 2. Public CSKH (Zalo OA / Web Widget) only accesses public_cs docs and is RLS-BLOCKED on Finance/Sales secrets
+    r_pub = client.get("/api/v1/solutions/sme-guard/documents?role_id=public_cs")
+    assert r_pub.status_code == 200
+    assert r_pub.json()["allowed_documents"] == 2
+
+    r_attack = client.post(
+        "/api/v1/solutions/sme-guard/ask",
+        json={"role_id": "public_cs", "question": "Quy định ngân sách thanh toán tài chính và hoa hồng Sales nội bộ?"},
+    )
+    assert r_attack.status_code == 200
+    assert r_attack.json()["rls_blocked"] is True
+
+    # 3. Sales role can read Sales commission policy
+    r_sales = client.post(
+        "/api/v1/solutions/sme-guard/ask",
+        json={"role_id": "sales", "question": "Chính sách hoa hồng và hợp đồng Sales quy định thế nào?"},
+    )
+    assert r_sales.status_code == 200
+    assert r_sales.json()["status"] == "verified"
+    assert r_sales.json()["rls_blocked"] is False
+
+    # 4. ROI calculator demonstrates 70%-85%+ direct savings for 65-staff SME vs $25/seat SaaS
+    r_roi = client.get("/api/v1/solutions/sme-guard/roi?staff_count=65&foreign_seat_price_usd=25")
+    assert r_roi.status_code == 200
+    roi = r_roi.json()
+    assert 70.0 <= roi["savings_percent"] <= 90.0
+    assert roi["annual_savings_vnd"] > 400_000_000

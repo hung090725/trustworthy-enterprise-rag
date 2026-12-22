@@ -18,6 +18,19 @@ from app.solutions.household_tax import (
     parse_invoice_from_text,
     query_tax_regulations_temporal,
 )
+from app.solutions.personal_vault import (
+    MEDICAL_DISCLAIMER_VI,
+    VAULT_CATEGORIES,
+    is_medical_query,
+    personal_vault_store,
+)
+from app.solutions.sme_guard import (
+    SME_ROLE_PROFILES,
+    ask_sme_guard,
+    calculate_sme_saas_roi,
+    list_sme_documents_for_role,
+    load_sme_mock_documents,
+)
 
 __all__ = [
     "CIVIC_FORM_TEMPLATES",

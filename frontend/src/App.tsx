@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   BarChart3,
   BookOpen,
+  Building2,
   Camera,
   CheckCircle2,
   CloudUpload,
@@ -10,6 +11,7 @@ import {
   FileCode2,
   FileSpreadsheet,
   FileText,
+  Home,
   Landmark,
   Lock,
   LogIn,
@@ -27,6 +29,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { CivicLegalPanel, HouseholdTaxPanel } from "@/components/SolutionsPanels";
+import { PersonalVaultPanel, SmeGuardPanel } from "@/components/VaultAndSmePanels";
 import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Textarea } from "@/components/ui/primitives";
 
 interface DemoProfile {
@@ -68,7 +71,7 @@ interface DocItem {
   char_count?: number;
 }
 
-type TabKey = "chat" | "docs" | "household" | "civic" | "studio" | "security" | "login";
+type TabKey = "chat" | "docs" | "household" | "civic" | "vault" | "sme" | "studio" | "security" | "login";
 
 const PALETTES = [
   { id: "emerald", label: "Xanh Ngọc (Dịu mắt)", sidebar: "bg-emerald-950 text-emerald-50 border-emerald-900" },
@@ -453,8 +456,10 @@ export default function App() {
   const navItems: Array<{ id: TabKey; label: string; icon: React.ReactNode }> = [
     { id: "chat", label: "AI Chat & Trích dẫn", icon: <MessageSquare className="h-4 w-4" /> },
     { id: "docs", label: "Tài liệu & Upload", icon: <FileText className="h-4 w-4" /> },
-    { id: "household", label: "Hộ Kinh Doanh 2026", icon: <Store className="h-4 w-4" /> },
-    { id: "civic", label: "Hành chính & Pháp lý", icon: <Landmark className="h-4 w-4" /> },
+    { id: "household", label: "Hộ Kinh Doanh (G1)", icon: <Store className="h-4 w-4" /> },
+    { id: "civic", label: "Hành chính & Luật (G2)", icon: <Landmark className="h-4 w-4" /> },
+    { id: "vault", label: "Tủ Hồ Sơ Gia Đình (G3)", icon: <Home className="h-4 w-4" /> },
+    { id: "sme", label: "SME Guard & RLS (G4)", icon: <Building2 className="h-4 w-4" /> },
     { id: "studio", label: "Studio & Workflows", icon: <Sparkles className="h-4 w-4" /> },
     { id: "security", label: "Bảo mật & LLMOps", icon: <ShieldCheck className="h-4 w-4" /> },
     { id: "login", label: "Đăng nhập JWT", icon: <LogIn className="h-4 w-4" /> },
@@ -940,6 +945,12 @@ export default function App() {
 
           {/* TAB 2C: GÓI 2 — HÀNH CHÍNH CÔNG & PHÁP LÝ ĐỜI SỐNG */}
           {tab === "civic" && <CivicLegalPanel authHeaders={authHeaders} />}
+
+          {/* TAB 2D: GÓI 3 — PERSONAL LIFE VAULT */}
+          {tab === "vault" && <PersonalVaultPanel authHeaders={authHeaders} />}
+
+          {/* TAB 2E: GÓI 4 — SME KNOWLEDGE & COMPLIANCE AI */}
+          {tab === "sme" && <SmeGuardPanel authHeaders={authHeaders} />}
 
           {/* TAB 3: STUDIO & WORKFLOWS */}
           {tab === "studio" && (

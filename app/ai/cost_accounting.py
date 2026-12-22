@@ -227,3 +227,84 @@ class AdaptiveFinOpsGuard:
 
 
 finops_budget_guard = AdaptiveFinOpsGuard()
+
+
+def calculate_metered_cost_with_thinking(
+    *,
+    input_tokens: int,
+    cached_tokens: int = 0,
+    output_tokens: int = 0,
+    thinking_tokens: int = 0,
+    embedding_tokens: int = 0,
+    input_rate_per_1m: float = 0.28,
+    cached_rate_per_1m: float = 0.003,
+    output_rate_per_1m: float = 1.20,
+    embedding_rate_per_1m: float = 0.07,
+) -> dict[str, float | int]:
+    """Account for ALL token meters (input, cached, output, thinking, embedding) to prevent OWASP LLM10 surprises."""
+    non_cached_in = max(0, int(input_tokens) - max(0, int(cached_tokens)))
+    billable_out = max(0, int(output_tokens)) + max(0, int(thinking_tokens))
+    in_cost = (non_cached_in / 1_000_000.0) * input_rate_per_1m
+    cached_cost = (max(0, int(cached_tokens)) / 1_000_000.0) * cached_rate_per_1m
+    out_cost = (billable_out / 1_000_000.0) * output_rate_per_1m
+    emb_cost = (max(0, int(embedding_tokens)) / 1_000_000.0) * embedding_rate_per_1m
+    total = round(in_cost + cached_cost + out_cost + emb_cost, 8)
+    return {
+        "non_cached_input_tokens": non_cached_in,
+        "cached_tokens": max(0, int(cached_tokens)),
+        "billable_output_and_thinking_tokens": billable_out,
+        "embedding_tokens": max(0, int(embedding_tokens)),
+        "total_cost_usd": total,
+    }
+
+
+class ProjectFinOpsChargebackLedger:
+    """Tracks hard spend caps & monthly PM Chargeback/Showback by (tenant_id, project_code, user_id)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._hard_caps: dict[str, float] = {}
+        self._spend: dict[tuple[str, str, str], float] = {}
+
+    def set_project_hard_cap(self, *, tenant_id: str, project_code: str, hard_cap_usd: float) -> None:
+        with self._lock:
+            self._hard_caps[f"{tenant_id}:{project_code}"] = float(hard_cap_usd)
+
+    def record_and_enforce(
+        self,
+        *,
+        tenant_id: str,
+        project_code: str,
+        user_id: str,
+        cost_usd: float,
+    ) -> float:
+        key = (tenant_id, project_code, user_id)
+        cap_key = f"{tenant_id}:{project_code}"
+        with self._lock:
+            proj_total = sum(v for (t, p, _u), v in self._spend.items() if t == tenant_id and p == project_code)
+            cap = self._hard_caps.get(cap_key)
+            if cap is not None and (proj_total + cost_usd) > cap:
+                raise AuthorizationError(
+                    f"OWASP LLM10 Hard Spend Cap exceeded for project '{project_code}' (${proj_total + cost_usd:.4f} > ${cap:.2f})."
+                )
+            self._spend[key] = round(self._spend.get(key, 0.0) + max(0.0, float(cost_usd)), 8)
+            return round(proj_total + max(0.0, float(cost_usd)), 8)
+
+    def export_monthly_pm_chargeback(self, tenant_id: str) -> dict[str, object]:
+        with self._lock:
+            by_project: dict[str, float] = {}
+            by_user: dict[str, float] = {}
+            for (t, p, u), v in self._spend.items():
+                if t != tenant_id:
+                    continue
+                by_project[p] = round(by_project.get(p, 0.0) + v, 6)
+                by_user[u] = round(by_user.get(u, 0.0) + v, 6)
+        return {
+            "tenant_id": tenant_id,
+            "total_usd": round(sum(by_project.values()), 6),
+            "chargeback_by_project": by_project,
+            "showback_by_user": by_user,
+        }
+
+
+project_chargeback_ledger = ProjectFinOpsChargebackLedger()

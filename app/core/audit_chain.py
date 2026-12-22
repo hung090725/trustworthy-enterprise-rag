@@ -135,5 +135,75 @@ class TamperEvidentAuditChain:
             "recent_audit_chain_entries": entries,
         }
 
+    def append_document_access_event(
+        self,
+        *,
+        tenant_id: str,
+        actor_id: str,
+        policy_version: str,
+        acl_version: int,
+        granted_doc_ids: list[str],
+        denied_doc_ids: list[str],
+        model_id: str,
+        data_residency_region: str,
+        nli_score: float | None = None,
+        hitl_decision: str | None = None,
+    ) -> ChainedAuditEntry:
+        """Record full document-level retrieval & governance evidence (ISO/IEC 42001 A.6.2.6, A.6.2.8, A.7.5, A.9.2, A.9.4)."""
+        return self.append(
+            tenant_id=tenant_id,
+            actor_id=actor_id,
+            action="document_level_rag_access",
+            outcome="granted" if granted_doc_ids else "denied_or_abstained",
+            details={
+                "policy_version": policy_version,
+                "acl_version": acl_version,
+                "granted_doc_ids": granted_doc_ids,
+                "denied_doc_ids": denied_doc_ids,
+                "model_id": model_id,
+                "data_residency_region": data_residency_region,
+                "nli_score": nli_score,
+                "hitl_decision": hitl_decision,
+                "iso42001_controls": ["A.6.2.6", "A.6.2.8", "A.7.5", "A.9.2", "A.9.4"],
+            },
+        )
+
+    def create_worm_anchor_snapshot(self, tenant_id: str, *, worm_bucket: str = "s3://fpt-audit-worm-lock") -> dict[str, object]:
+        """Generate immutable WORM root anchor payload for periodic S3 Object Lock / MinIO anchoring."""
+        status = self.verify_chain(tenant_id)
+        return {
+            "anchor_timestamp": datetime.now(timezone.utc).isoformat(),
+            "tenant_id": tenant_id,
+            "worm_target": worm_bucket,
+            "chain_valid": status["valid"],
+            "chain_length": status["length"],
+            "anchored_head_hash": status.get("head_hash", self.GENESIS_HASH),
+        }
+
+    def export_iso42001_soa_and_dpia_form10(self, tenant_id: str) -> dict[str, object]:
+        """Auto-generate ISO/IEC 42001:2023 Statement of Applicability (38 controls) & Decree 356/2025 Form 10 DPIA/CTIA."""
+        return {
+            "tenant_id": tenant_id,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "iso42001_soa": {
+                "standard": "ISO/IEC 42001:2023 Annex A",
+                "total_controls": 38,
+                "key_evidenced_controls": {
+                    "A.6.2.6": "Operation & monitoring of AI system (W3C Tracing + Prometheus SLOs)",
+                    "A.6.2.8": "AI system event logging (Tamper-Evident SHA-256 Hash Chain + WORM Anchor)",
+                    "A.7.5": "Data provenance (OWASP AISVS 8.1.2 Append-Only Provenance Ledger)",
+                    "A.9.2": "Processes for responsible use of AI (Calibrated Abstention + NLI Verifier)",
+                    "A.9.4": "Intended use & human oversight (LangGraph Per-Call HITL Interrupt)",
+                },
+            },
+            "vietnam_dpia_ctia_form10": {
+                "legal_basis": "Law 91/2025/QH15 & Decree 356/2025/ND-CP (Form 10)",
+                "data_residency": "Vietnam (VN:DeepSeek-V4.1-Flash) or Air-Gapped Local Ollama",
+                "erasure_mechanism": "Article 14 Crypto-Shredding (app/core/encryption.py)",
+                "pii_controls": "VN CCCD/MST/Phone/Bank + JP My Number Mod-11 + Reversible Vault DLP",
+                "audit_integrity": self.verify_chain(tenant_id),
+            },
+        }
+
 
 tamper_evident_audit_chain = TamperEvidentAuditChain()

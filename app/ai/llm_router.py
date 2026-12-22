@@ -177,6 +177,83 @@ def route_llm_4tier(
     )
 
 
+def route_with_sovereignty_policy(
+    question: str,
+    *,
+    residency_policy: str = "VN_LAW_91_2025",
+    cache_hit: bool = False,
+    source_doc_count: int = 1,
+) -> FourTierRouteDecision:
+    """Dual Compliance Policy Lock + 4-Tier Complexity Router (VN Law 91/2025, Japan ODC Tokyo, Air-Gapped)."""
+    policy = residency_policy.strip().upper()
+    pii_found = mask_pii(question) != question
+
+    if cache_hit:
+        return FourTierRouteDecision(
+            tier=0,
+            tier_label="Tầng 0 · ACL-Aware Semantic Cache",
+            provider="Valkey/Redis Semantic Cache",
+            model="semantic-cache-hit",
+            cost_in_per_1m_usd=0.0,
+            cost_out_per_1m_usd=0.0,
+            pii_detected=pii_found,
+            reason="Khớp bộ đệm ngữ nghĩa gắn khóa ACL ($0 API, < 50ms).",
+        )
+
+    if policy == "AIR_GAPPED" or pii_found:
+        return FourTierRouteDecision(
+            tier=1,
+            tier_label="Tầng 1 · Local Air-Gapped (vLLM / Ollama)",
+            provider="Local vLLM / Ollama (Zero External Egress)",
+            model="qwen3.5:9b (hoặc gpt-oss-120b MXFP4)",
+            cost_in_per_1m_usd=0.0,
+            cost_out_per_1m_usd=0.0,
+            pii_detected=pii_found,
+            reason=(
+                "Chính sách AIR_GAPPED cấm tuyệt đối kết nối ngoài -> Khóa xử lý cục bộ."
+                if policy == "AIR_GAPPED"
+                else "Phát hiện PII/Secret -> Khóa xử lý cục bộ bằng Ollama Qwen 3.5."
+            ),
+        )
+
+    complexity = classify_query_complexity(question, source_doc_count=source_doc_count)
+    if policy == "JP_ODC":
+        return FourTierRouteDecision(
+            tier=2 if complexity != "deep_reasoning" else 3,
+            tier_label="FPT AI Factory Tokyo (Japan ODC Residency)",
+            provider="FPT AI Marketplace Tokyo (https://mkp-api.fptcloud.com/v1)",
+            model="DeepSeek-V4.1-Flash-1214",
+            cost_in_per_1m_usd=0.28,
+            cost_out_per_1m_usd=1.20,
+            pii_detected=False,
+            reason="Khóa lưu trú Tokyo (Japan ODC) -> Định tuyến DeepSeek-V4.1-Flash-1214 tại Nhật Bản.",
+        )
+
+    # Default VN_LAW_91_2025 sovereignty lock
+    if complexity == "deep_reasoning":
+        return FourTierRouteDecision(
+            tier=3,
+            tier_label="Tầng 3 · Frontier Reasoning (VN Residency)",
+            provider="FPT AI Factory VN (https://mkp-api.fptcloud.com/v1)",
+            model="MiniMax-M4",
+            cost_in_per_1m_usd=0.80,
+            cost_out_per_1m_usd=3.10,
+            pii_detected=False,
+            reason="Truy vấn suy luận đa bước trong vùng lưu trú VN -> MiniMax-M4.",
+        )
+
+    return FourTierRouteDecision(
+        tier=2,
+        tier_label="Tầng 2 · FPT Token Factory Budget (VN Residency)",
+        provider="FPT Token Factory VN (https://token-api.fpt.ai/v1)",
+        model="VN:DeepSeek-V4.1-Flash",
+        cost_in_per_1m_usd=0.28,
+        cost_out_per_1m_usd=1.20,
+        pii_detected=False,
+        reason="Truy vấn RAG chuẩn trong vùng lưu trú Luật 91/2025/QH15 -> VN:DeepSeek-V4.1-Flash.",
+    )
+
+
 class FallbackResilientLLM:
     """Multi-provider LLM wrapper with automatic failover on 429 / 503 / CircuitOpen errors."""
 

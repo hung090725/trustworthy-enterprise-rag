@@ -126,5 +126,26 @@ class TenantKeyManager:
         )
         return plain.decode("utf-8")
 
+    def rotate_tenant_kek(self, tenant_id: str, new_kek_secret: str) -> int:
+        """Rotate tenant KEK version cleanly without downtime."""
+        if len(new_kek_secret.strip()) < 16:
+            raise ValueError("BYOK KEK secret must be at least 16 characters.")
+        derived = hashlib.sha256(new_kek_secret.encode("utf-8")).digest()
+        with self._lock:
+            current_ver = self._keks.get(tenant_id, (0, b""))[0]
+            new_ver = current_ver + 1
+            self._keks[tenant_id] = (new_ver, derived)
+            return new_ver
+
+    def crypto_shred_tenant(self, tenant_id: str) -> dict[str, object]:
+        """Article 14 Law 91/2025/QH15 Crypto-Shredding: destroy tenant KEK so all encrypted envelopes become permanently unreadable."""
+        with self._lock:
+            existed = self._keks.pop(tenant_id, None) is not None
+        return {
+            "tenant_id": tenant_id,
+            "shredded": existed,
+            "legal_basis": "Article 14, Law 91/2025/QH15 (Right to Erasure via Crypto-Shredding)",
+        }
+
 
 tenant_key_manager = TenantKeyManager()

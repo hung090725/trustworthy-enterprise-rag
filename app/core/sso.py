@@ -167,3 +167,30 @@ def exchange_sso_code_for_userinfo(
         )
 
     raise AuthenticationError(f"Unsupported SSO provider '{provider}'.")
+
+
+class Scim2DirectorySync:
+    """SCIM 2.0 (RFC 7643/7644) directory sync for near-real-time Entra ID user/group revocation."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._deprovisioned_users: set[str] = set()
+        self._user_groups: dict[str, set[str]] = {}
+
+    def sync_user_groups(self, *, tenant_id: str, user_id: str, groups: list[str], active: bool = True) -> dict[str, object]:
+        key = f"{tenant_id}:{user_id}"
+        with self._lock:
+            if not active:
+                self._deprovisioned_users.add(key)
+                self._user_groups.pop(key, None)
+                return {"user_id": user_id, "active": False, "revoked": True, "groups": []}
+            self._deprovisioned_users.discard(key)
+            self._user_groups[key] = {g.strip() for g in groups if g.strip()}
+            return {"user_id": user_id, "active": True, "revoked": False, "groups": sorted(self._user_groups[key])}
+
+    def is_user_revoked(self, *, tenant_id: str, user_id: str) -> bool:
+        with self._lock:
+            return f"{tenant_id}:{user_id}" in self._deprovisioned_users
+
+
+scim2_directory_sync = Scim2DirectorySync()

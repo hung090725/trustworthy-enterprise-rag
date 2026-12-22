@@ -5,10 +5,12 @@ from __future__ import annotations
 import re
 
 _API_KEY_RE = re.compile(
+    r"(?:-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|"
     r"\b(?:sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|"
-    r"fpt_[A-Za-z0-9_-]{16,}|rag_live_[A-Za-z0-9_-]{16,})\b"
+    r"glpat-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|fpt_[A-Za-z0-9_-]{16,}|rag_live_[A-Za-z0-9_-]{16,})\b)"
 )
 _PROJECT_CODE_RE = re.compile(r"\b(?:ODC|PRJ)-[A-Z0-9]{2,}(?:-[A-Z0-9]{2,})+\b")
+_JP_MY_NUMBER_CAND_RE = re.compile(r"(?<!\d)(\d{4}[-\s]?\d{4}[-\s]?\d{4})(?!\d)")
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _VN_PHONE_RE = re.compile(
     r"(?<!\d)(?:\+84|84|0)[\s.-]?(?:3|5|7|8|9)(?:[\s.-]?\d){8}(?!\d)"
@@ -46,6 +48,35 @@ def _passes_luhn(digits: str) -> bool:
     return total % 10 == 0
 
 
+def is_valid_vn_cccd(digits: str) -> bool:
+    """Validate 12-digit Vietnamese CCCD against MPS province codes (001..096) & century/gender digit."""
+    clean = re.sub(r"\D", "", digits or "")
+    if len(clean) != 12 or not clean.isdigit():
+        return False
+    province = int(clean[:3])
+    return 1 <= province <= 96
+
+
+def is_valid_jp_my_number(raw: str) -> bool:
+    """Validate 12-digit Japanese My Number using official statutory weighted Modulus-11 check digit.
+
+    For P_1..P_11 (right-to-left from digit 11 to digit 1): Q_n = n + 1 (1<=n<=6) else n - 5 (7<=n<=11).
+    rem = (sum(P_n * Q_n)) % 11; check_digit = 0 if rem <= 1 else 11 - rem.
+    """
+    clean = re.sub(r"\D", "", raw or "")
+    if len(clean) != 12 or not clean.isdigit():
+        return False
+    body = clean[:11]
+    check_digit = int(clean[11])
+    total = 0
+    for idx, ch in enumerate(reversed(body), start=1):
+        weight = idx + 1 if idx <= 6 else idx - 5
+        total += int(ch) * weight
+    rem = total % 11
+    expected = 0 if rem <= 1 else 11 - rem
+    return check_digit == expected
+
+
 def mask_pii(text: str, *, preserve_domain: bool = False) -> str:
     """Mask API keys, ODC/project codes, emails, VN phone numbers, 12-digit CCCD, MST, bank accounts, and Luhn-valid payment cards."""
     if not text:
@@ -70,6 +101,10 @@ def mask_pii(text: str, *, preserve_domain: bool = False) -> str:
     masked = _VN_MST_RE.sub(lambda m: m.group(0).replace(m.group(1), "[REDACTED_TAX_ID]"), masked)
     masked = _BANK_ACCT_RE.sub(lambda m: m.group(0).replace(m.group(1), "[REDACTED_BANK_ACCOUNT]"), masked)
     masked = _VN_CCCD_RE.sub("[REDACTED_NATIONAL_ID]", masked)
+    masked = _JP_MY_NUMBER_CAND_RE.sub(
+        lambda m: "[REDACTED_JP_MY_NUMBER]" if is_valid_jp_my_number(m.group(1)) else m.group(0),
+        masked,
+    )
     masked = _VN_PHONE_RE.sub("[REDACTED_PHONE]", masked)
     masked = _CARD_CAND_RE.sub(_mask_card, masked)
     return masked

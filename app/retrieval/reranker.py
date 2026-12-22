@@ -3,6 +3,8 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 import re
+import threading
+import time
 from typing import Protocol
 import unicodedata
 
@@ -119,11 +121,19 @@ class SemanticCrossReranker:
             return self._lexical_fallback.rerank(query, candidates, top_k=top_k)
 
 
-class CrossEncoderApiReranker:
-    """Multilingual Cross-Encoder reranker client (e.g. BAAI/bge-reranker-v2-m3 via TEI/Jina/vLLM).
+SUPPORTED_SELF_HOSTED_RERANKERS: dict[str, str] = {
+    "BAAI/bge-reranker-v2-m3": "Multilingual VI/EN/JA Cross-Encoder (default ONNX/vLLM microservice)",
+    "Qwen/Qwen3-Reranker-0.6B": "Lightweight VI/EN/JA & Code Cross-Encoder",
+    "Qwen/Qwen3-Reranker-4B": "High-accuracy VI/EN/JA & Technical Spec Cross-Encoder",
+    "namdp-ptit/ViRanker": "Vietnamese specialist Cross-Encoder tuned on MMARCO-VI",
+}
 
-    Calls POST {endpoint_url} with {model, query, documents, top_n} and falls back cleanly
-    to LexicalPhraseReranker if the external reranker service is unavailable.
+
+class CrossEncoderApiReranker:
+    """Multilingual Cross-Encoder reranker client (bge-reranker-v2-m3 / Qwen3-Reranker / ViRanker via ONNX/vLLM).
+
+    Enforces a strict 250ms latency budget (configurable) with a stateful Circuit Breaker
+    so slow or unavailable reranker microservices degrade instantaneously to LexicalPhraseReranker.
     """
 
     def __init__(
@@ -132,15 +142,38 @@ class CrossEncoderApiReranker:
         endpoint_url: str,
         model: str = "BAAI/bge-reranker-v2-m3",
         api_key: str = "",
-        timeout_seconds: float = 5.0,
+        timeout_seconds: float = 0.25,
+        failure_threshold: int = 3,
+        cooldown_seconds: float = 30.0,
         http_client=None,
     ) -> None:
         self.endpoint_url = endpoint_url.strip()
         self.model = model
         self.api_key = api_key.strip()
         self.timeout_seconds = timeout_seconds
+        self.failure_threshold = max(1, int(failure_threshold))
+        self.cooldown_seconds = max(1.0, float(cooldown_seconds))
         self._http_client = http_client
         self._fallback = LexicalPhraseReranker()
+        self._lock = threading.Lock()
+        self._consecutive_failures = 0
+        self._circuit_open_until = 0.0
+
+    @property
+    def is_circuit_open(self) -> bool:
+        with self._lock:
+            return time.monotonic() < self._circuit_open_until
+
+    def _record_success(self) -> None:
+        with self._lock:
+            self._consecutive_failures = 0
+            self._circuit_open_until = 0.0
+
+    def _record_failure(self) -> None:
+        with self._lock:
+            self._consecutive_failures += 1
+            if self._consecutive_failures >= self.failure_threshold:
+                self._circuit_open_until = time.monotonic() + self.cooldown_seconds
 
     def rerank(
         self,
@@ -149,25 +182,30 @@ class CrossEncoderApiReranker:
         *,
         top_k: int | None = None,
     ) -> list[RetrievedEvidence]:
-        if not candidates or not self.endpoint_url:
+        if not candidates or not self.endpoint_url or self.is_circuit_open:
             return self._fallback.rerank(query, candidates, top_k=top_k)
         try:
             import httpx
 
+            owned_client = self._http_client is None
             client = self._http_client or httpx.Client(timeout=self.timeout_seconds, trust_env=False)
             headers = {"Content-Type": "application/json"}
             if self.api_key:
                 headers["Authorization"] = f"Bearer {self.api_key}"
-            resp = client.post(
-                self.endpoint_url,
-                headers=headers,
-                json={
-                    "model": self.model,
-                    "query": query,
-                    "documents": [c.candidate.content for c in candidates],
-                    "top_n": top_k or len(candidates),
-                },
-            )
+            try:
+                resp = client.post(
+                    self.endpoint_url,
+                    headers=headers,
+                    json={
+                        "model": self.model,
+                        "query": query,
+                        "documents": [c.candidate.content for c in candidates],
+                        "top_n": top_k or len(candidates),
+                    },
+                )
+            finally:
+                if owned_client:
+                    client.close()
             resp.raise_for_status()
             results = resp.json().get("results", [])
             ordered: list[RetrievedEvidence] = []
@@ -178,9 +216,10 @@ class CrossEncoderApiReranker:
                     seen_idx.add(idx)
                     ordered.append(replace(candidates[idx], rank=len(ordered) + 1))
             if ordered:
+                self._record_success()
                 return ordered[:top_k] if top_k else ordered
         except Exception:
-            pass
+            self._record_failure()
         return self._fallback.rerank(query, candidates, top_k=top_k)
 
 

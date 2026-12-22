@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from collections import deque
+from collections import Counter, deque
+from collections.abc import Sequence
 from dataclasses import dataclass
 import re
+import secrets
 import threading
 
 _DEPT_RE = re.compile(r"\b(?:khối|phòng|bộ phận|team|department)\s+(IT|HR|Sales|Finance|Legal|Nhân sự|Kỹ thuật|Kinh doanh|Tài chính|Pháp chế)\b", re.IGNORECASE)
@@ -19,6 +21,7 @@ class GraphEdgeRecord:
     relation_type: str
     target_type: str
     target_name: str
+    acl_principals: tuple[str, ...] = ()
 
 
 class KnowledgeGraphStore:
@@ -41,6 +44,7 @@ class KnowledgeGraphStore:
         relation_type: str,
         target_type: str,
         target_name: str,
+        acl_principals: Sequence[str] = (),
     ) -> GraphEdgeRecord:
         rec = GraphEdgeRecord(
             source_type=source_type.strip().lower(),
@@ -48,6 +52,7 @@ class KnowledgeGraphStore:
             relation_type=relation_type.strip().lower(),
             target_type=target_type.strip().lower(),
             target_name=target_name.strip(),
+            acl_principals=tuple(sorted({str(p).strip() for p in acl_principals if str(p).strip()})),
         )
         key = self._norm(rec.source_name)
         with self._lock:
@@ -224,5 +229,157 @@ class KnowledgeGraphStore:
         session.commit()
         return saved
 
+    def traverse_dual_level_authorized(
+        self,
+        *,
+        tenant_id: str,
+        start_query: str,
+        user_principals: Sequence[str],
+        mode: str = "hybrid",
+        max_hops: int = 3,
+    ) -> dict[str, object]:
+        """LightRAG Dual-Level (Local + Global) traversal with OWASP AISVS per-hop ACL re-verification."""
+        caller_set = {str(p).strip() for p in user_principals if str(p).strip()}
+        if not tenant_id.strip() or not caller_set:
+            return {
+                "tenant_id": tenant_id,
+                "mode": mode,
+                "local_entities": [],
+                "global_paths": [],
+                "blocked_hops": 0,
+            }
+        bounded_hops = max(1, min(int(max_hops), 3))
+        with self._lock:
+            t_map = dict(self._adj.get(tenant_id, {}))
 
+        q_norm = self._norm(start_query)
+        seeds = [
+            key for key in t_map
+            if key in q_norm or any(tok in key for tok in q_norm.split() if len(tok) >= 3)
+        ]
+        visited: set[str] = set()
+        local_entities: list[dict[str, str]] = []
+        global_paths: list[str] = []
+        blocked_hops = 0
+        queue: deque[tuple[str, int, list[str]]] = deque((s, 0, [s]) for s in seeds)
+
+        while queue:
+            node_key, depth, trail = queue.popleft()
+            if depth >= bounded_hops or node_key in visited:
+                continue
+            visited.add(node_key)
+            for edge in t_map.get(node_key, []):
+                # Re-verify ACL principals on EVERY graph hop (OWASP AISVS)
+                if edge.acl_principals and not (set(edge.acl_principals) & caller_set):
+                    blocked_hops += 1
+                    continue
+                step_trail = [*trail, f"-[{edge.relation_type}]->", edge.target_name]
+                if depth == 0 and mode in {"local", "hybrid"}:
+                    local_entities.append(
+                        {"type": edge.target_type, "name": edge.target_name, "relation": edge.relation_type}
+                    )
+                if mode in {"global", "hybrid"}:
+                    global_paths.append(" ".join(step_trail))
+                dst_key = self._norm(edge.target_name)
+                if dst_key not in visited and mode in {"global", "hybrid"}:
+                    queue.append((dst_key, depth + 1, step_trail))
+
+        return {
+            "tenant_id": tenant_id,
+            "mode": mode,
+            "local_entities": local_entities,
+            "global_paths": global_paths,
+            "blocked_hops": blocked_hops,
+        }
+
+
+def build_postgres_recursive_cte_graph_sql(*, max_hops: int = 3) -> str:
+    """PostgreSQL WITH RECURSIVE multi-hop KG traversal (depth <= 3) enforcing tenant_id & ACL on every hop."""
+    depth_cap = max(1, min(int(max_hops), 3))
+    return f"""
+    WITH RECURSIVE kg_walk AS (
+        SELECT
+            e.id AS edge_id,
+            e.source_entity_id,
+            e.target_entity_id,
+            e.relation_type,
+            1 AS depth,
+            ARRAY[e.source_entity_id, e.target_entity_id] AS visited_nodes
+        FROM kg_edges e
+        WHERE e.tenant_id = :tenant_id
+          AND e.source_entity_id = ANY(:seed_entity_ids)
+          AND (e.acl_principals IS NULL OR e.acl_principals && CAST(:acl_principals AS text[]))
+        UNION ALL
+        SELECT
+            nxt.id,
+            nxt.source_entity_id,
+            nxt.target_entity_id,
+            nxt.relation_type,
+            w.depth + 1,
+            w.visited_nodes || nxt.target_entity_id
+        FROM kg_edges nxt
+        JOIN kg_walk w ON nxt.source_entity_id = w.target_entity_id
+        WHERE w.depth < {depth_cap}
+          AND nxt.tenant_id = :tenant_id
+          AND NOT (nxt.target_entity_id = ANY(w.visited_nodes))
+          AND (nxt.acl_principals IS NULL OR nxt.acl_principals && CAST(:acl_principals AS text[]))
+    )
+    SELECT edge_id, source_entity_id, target_entity_id, relation_type, depth
+    FROM kg_walk
+    ORDER BY depth ASC;
+    """.strip()
+
+
+def detect_adversarial_hub_vectors(
+    retrieved_chunk_id_batches: Sequence[Sequence[str]],
+    *,
+    hub_ratio_threshold: float = 0.50,
+    min_queries: int = 10,
+) -> dict[str, object]:
+    """Detect Black-Hole Adversarial Hub Vectors dominating retrieval results across unrelated queries."""
+    total_queries = len(retrieved_chunk_id_batches)
+    if total_queries < min_queries:
+        return {"queries_analyzed": total_queries, "suspicious_hubs": [], "hub_attack_detected": False}
+    doc_freq: Counter[str] = Counter()
+    for batch in retrieved_chunk_id_batches:
+        for cid in set(batch):
+            doc_freq[cid] += 1
+    suspicious = [
+        {"chunk_id": cid, "appearance_count": cnt, "appearance_ratio": round(cnt / total_queries, 4)}
+        for cid, cnt in doc_freq.most_common(10)
+        if (cnt / total_queries) >= hub_ratio_threshold
+    ]
+    return {
+        "queries_analyzed": total_queries,
+        "suspicious_hubs": suspicious,
+        "hub_attack_detected": len(suspicious) > 0,
+    }
+
+
+class TenantCanaryRegistry:
+    """Plants secret per-tenant canary tokens to detect any cross-tenant retrieval leakage immediately."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._canaries: dict[str, str] = {}
+
+    def plant_canary(self, tenant_id: str) -> str:
+        token = f"CANARY-{tenant_id[:8]}-{secrets.token_hex(6)}"
+        with self._lock:
+            self._canaries[tenant_id] = token
+        return token
+
+    def scan_response_for_cross_tenant_leak(self, *, active_tenant_id: str, retrieved_texts: Sequence[str]) -> list[str]:
+        """Return list of leaked foreign tenant_ids if another tenant's canary appears in retrieved text."""
+        joined = "\n".join(retrieved_texts)
+        leaked_from: list[str] = []
+        with self._lock:
+            items = list(self._canaries.items())
+        for owner_tenant, token in items:
+            if owner_tenant != active_tenant_id and token in joined:
+                leaked_from.append(owner_tenant)
+        return leaked_from
+
+
+tenant_canary_registry = TenantCanaryRegistry()
 knowledge_graph_store = KnowledgeGraphStore()

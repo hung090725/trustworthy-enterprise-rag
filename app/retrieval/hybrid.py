@@ -263,10 +263,56 @@ def retrieve_authorized_hybrid(
     return results
 
 
-def build_pgvector_hybrid_sql(*, use_halfvec: bool = False, embedding_dim: int = 768) -> str:
-    """Return parameterized PostgreSQL + pgvector (float32 or halfvec) + FTS (tsvector/GIN) + pg_trgm hybrid search SQL."""
+def resolve_server_acl_principals(
+    user: AuthenticatedUser,
+    *,
+    extra_groups: Sequence[str] = (),
+) -> tuple[str, ...]:
+    """Compute server-side Early-Binding ACL principals (Fail-Closed per OWASP AISVS).
+
+    Never trusts client-supplied ACL filters. Rejects empty tenant or empty principal sets.
+    """
+    from app.core.exceptions import AuthorizationError
+
+    tid = (user.tenant_id or "").strip()
+    uid = (user.user_id or "").strip()
+    if not tid or not uid:
+        raise AuthorizationError("Fail-Closed ACL violation: missing authenticated tenant_id or user_id.")
+    principals: list[str] = [f"user:{uid}", f"tenant:{tid}"]
+    if user.role:
+        principals.append(f"role:{user.role.strip().lower()}")
+    if user.department:
+        principals.append(f"dept:{user.department.strip().lower()}")
+    for tag in getattr(user, "project_tags", ()) or ():
+        clean = str(tag).strip().lower()
+        if clean:
+            principals.append(f"project:{clean}")
+    for grp in extra_groups:
+        clean = str(grp).strip()
+        if clean:
+            principals.append(clean if ":" in clean else f"group:{clean}")
+    return tuple(sorted(set(principals)))
+
+
+def build_pgvector_hybrid_sql(
+    *,
+    use_halfvec: bool = False,
+    embedding_dim: int = 768,
+    use_early_binding_acl: bool = False,
+) -> str:
+    """Return parameterized PostgreSQL + pgvector (float32 or halfvec) + FTS (tsvector/GIN) + pg_trgm hybrid search SQL.
+
+    When `use_early_binding_acl=True`, injects `dc.acl_principals && CAST(:acl_principals AS text[])`
+    (backed by GIN index from migration 0013) BEFORE index ranking in both Vector and FTS branches
+    to prevent existence leakage and late-binding starvation.
+    """
     vec_col = f"CAST(dc.embedding AS halfvec({embedding_dim}))" if use_halfvec else "dc.embedding"
     vec_param = f"CAST(:query_embedding AS halfvec({embedding_dim}))" if use_halfvec else "CAST(:query_embedding AS vector)"
+    acl_clause = (
+        "\n          AND dc.acl_principals && CAST(:acl_principals AS text[])"
+        if use_early_binding_acl
+        else ""
+    )
     return f"""
     WITH vector_hits AS (
         SELECT
@@ -285,7 +331,7 @@ def build_pgvector_hybrid_sql(*, use_halfvec: bool = False, embedding_dim: int =
           AND d.tenant_id = :tenant_id
           AND d.deleted_at IS NULL
           AND dc.embedding IS NOT NULL
-          AND d.id = ANY(:allowed_document_ids)
+          AND d.id = ANY(:allowed_document_ids){acl_clause}
           AND (CAST(:classification_filter AS text) IS NULL OR d.classification = CAST(:classification_filter AS text))
           AND (CAST(:department_filter AS text) IS NULL OR d.department = CAST(:department_filter AS text))
         ORDER BY {vec_col} <=> {vec_param} ASC
@@ -315,7 +361,7 @@ def build_pgvector_hybrid_sql(*, use_halfvec: bool = False, embedding_dim: int =
         WHERE dc.tenant_id = :tenant_id
           AND d.tenant_id = :tenant_id
           AND d.deleted_at IS NULL
-          AND d.id = ANY(:allowed_document_ids)
+          AND d.id = ANY(:allowed_document_ids){acl_clause}
           AND (CAST(:classification_filter AS text) IS NULL OR d.classification = CAST(:classification_filter AS text))
           AND (CAST(:department_filter AS text) IS NULL OR d.department = CAST(:department_filter AS text))
           AND (

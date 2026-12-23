@@ -108,3 +108,29 @@ def test_rfc7807_problem_details_idempotency_echo_and_150_multilingual_golden_se
     assert len(golden_150) == 150
     langs = {item.get("language") for item in golden_150 if "language" in item}
     assert {"vi", "en", "ja"}.issubset(langs)
+
+
+def test_grafana_dashboard_metrics_match_prometheus_endpoint():
+    import json
+    import re
+    from fastapi.testclient import TestClient
+    from app.observability.tracing import rag_tracer
+    from main import app
+
+    tid = rag_tracer.new_trace_id()
+    with rag_tracer.start_span(trace_id=tid, name="retrieval", tenant_id="t-prom"):
+        pass
+    with rag_tracer.start_span(trace_id=tid, name="llm_generation", tenant_id="t-prom"):
+        pass
+
+    client = TestClient(app)
+    prom_res = client.get("/metrics/prometheus")
+    assert prom_res.status_code == 200
+    prom_text = prom_res.text
+
+    dash = json.loads((ROOT / "docker" / "observability" / "grafana_rag_dashboard.json").read_text(encoding="utf-8"))
+    for panel in dash["panels"]:
+        for target in panel.get("targets", []):
+            expr = target["expr"]
+            metric_name = re.split(r"[{(\s]", expr, maxsplit=1)[0]
+            assert metric_name in prom_text, f"Grafana panel '{panel['title']}' metric '{metric_name}' missing from /metrics/prometheus"

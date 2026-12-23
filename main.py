@@ -220,19 +220,36 @@ def create_app() -> FastAPI:
 
     @application.get("/metrics/prometheus", tags=["Observability"], response_class=PlainTextResponse)
     def get_prometheus_metrics(_user: AuthenticatedUser = Depends(resolve_request_user)) -> PlainTextResponse:
-        """Expose Prometheus-compatible text metrics for external scrapers."""
+        """Expose Prometheus-compatible text metrics matching all Grafana dashboard panels."""
+        from app.observability.tracing import rag_tracer
+
         s = metrics_collector.snapshot()
         cost = s.get("cost_and_tokens", {})
+        http_s = s.get("http", {})
+        rag_s = s.get("rag", {})
+        verified = int(rag_s.get("verified", 0))
+        abstained = int(rag_s.get("insufficient_evidence", 0))
+        avg_lat = float(http_s.get("avg_latency_ms", 0.0))
         lines = [
-            f"rag_http_requests_total {s['http']['total_requests']}",
-            f"rag_http_errors_total {s['http']['error_responses']}",
+            f"rag_http_requests_total {http_s.get('total_requests', 0)}",
+            f"rag_http_errors_total {http_s.get('error_responses', 0)}",
+            f"rag_http_latency_ms_avg {avg_lat}",
             f"rag_embedding_calls_total {s['embedding']['calls_total']}",
             f"rag_llm_calls_total {s['llm']['calls_total']}",
-            f"rag_verified_answers_total {s['rag']['verified']}",
-            f"rag_abstained_answers_total {s['rag']['insufficient_evidence']}",
+            f"rag_verified_answers_total {verified}",
+            f"rag_abstained_answers_total {abstained}",
+            f"rag_answers_verified_total {verified}",
+            f"rag_answers_abstained_total {abstained}",
+            f"rag_semantic_cache_hit_ratio {float(rag_s.get('cache_hit_ratio', 0.0))}",
+            f"rag_celery_queue_depth {int(s.get('celery_queue_depth', 0))}",
+            f"rag_security_rls_blocks_total {int(s.get('security_rls_blocks_total', 0))}",
+            f"rag_security_dlp_redactions_total {int(s.get('security_dlp_redactions_total', 0))}",
+            f"rag_security_prompt_injection_blocks_total {int(s.get('security_prompt_injection_blocks_total', 0))}",
             f"rag_estimated_cost_usd_total {cost.get('estimated_cost_usd_total', 0.0)}",
         ]
-        return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
+        tracer_prom = rag_tracer.export_prometheus_metrics().strip()
+        body = "\n".join(lines) + "\n" + (tracer_prom + "\n" if tracer_prom else "")
+        return PlainTextResponse(body, media_type="text/plain; version=0.0.4")
 
     static_dir = Path(__file__).resolve().parent / "app" / "static"
     if static_dir.exists():

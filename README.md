@@ -7,9 +7,9 @@
 
 ## 1. Trạng thái hệ thống đã xác minh thực tế
 
-- **Kiểm thử tự động**: `python -m pytest -q` → **`190 passed in 17.41s`** (Unit, Integration, Security, Ingestion State Machine, Advanced RAG, E2E, Edge, Property, Load).
-- **Database & RLS thực tế (Neon PostgreSQL 16 + pgvector)**:
-  - Đã áp dụng 6 migrations (`0001` → `0006_rag_app_user_nobypassrls`).
+- **Kiểm thử tự động**: `python -m pytest -q` → **`336 passed, 1 warning in 43.37s`** (Unit, Integration, Security, Ingestion State Machine, Advanced RAG, MCP Top 10, DevSecOps/Observability Contract, E2E, Edge, Property, Load).
+- **Database & RLS thực tế (PostgreSQL 16 + pgvector)**:
+  - Kho mã hiện có **15 Alembic migrations** (`0001_initial_pgvector_schema.py` → `0015_kg_rls_and_pgroonga_fts.py`), bao gồm `0006_rag_app_user_nobypassrls`, `halfvec`, `HNSW iterative_scan`, và `KG RLS + PGroonga FTS`.
   - `/health/ready` trả `200` (`reachable: True`, `pgvector: True`); ở `staging`/`production` trả `503 not_ready` nếu thiếu DB.
   - `python scripts/verify_rls_isolation.py` xác nhận **22 bảng bật `FORCE ROW LEVEL SECURITY`**, role `rag_app_user` (`NOBYPASSRLS`) cô lập tuyệt đối dữ liệu giữa các tenant (`OTHER_TENANT(docs=0, chunks=0, users=0, audits=0, convs=0, jobs=0)`).
 - **Live E2E (`Neon + pgvector + Gemini API`)**: `POST /api/v1/rag/ask` (`use_db=true`, `top_k=3`) trả `200`, `status="verified"`, `verification_ratio=1.0` (`CLAIMS: 4`, `REJECTED: 0`).
@@ -55,6 +55,7 @@ python scripts/verify_production_readiness.py
 | [`docs/Deployment_Guide.md`](docs/Deployment_Guide.md) & [`docs/Backup_and_Recovery_Guide.md`](docs/Backup_and_Recovery_Guide.md) | Hướng dẫn triển khai 4 môi trường, CI/CD & Backup/Restore |
 | [`docs/Environment_Variables.md`](docs/Environment_Variables.md), [`docs/Troubleshooting.md`](docs/Troubleshooting.md), [`docs/Known_Limitations.md`](docs/Known_Limitations.md) & [`docs/ADR.md`](docs/ADR.md) | Biến môi trường, xử lý sự cố, giới hạn công khai & ADR |
 
-### Hồ sơ thực tập lịch sử (Giữ nguyên trạng, không chỉnh sửa)
+### Hồ sơ thực tập (Tuần 1 – Tuần 3)
 - **Tuần 1**: [`reports/week_01/`](reports/week_01/) · [`docs/week1_ai_verification.md`](docs/week1_ai_verification.md) · [`docs/week1_scope.md`](docs/week1_scope.md)
 - **Tuần 2**: [`reports/week_02/`](reports/week_02/) · [`docs/week2/`](docs/week2/) · nhánh `week-02-submission`
+- **Tuần 3**: [`reports/week_03/`](reports/week_03/) · [`reports/week_03/README.md`](reports/week_03/README.md) · [`Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_3.docx`](reports/week_03/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_3.docx)

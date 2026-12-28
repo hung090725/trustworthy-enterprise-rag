@@ -26,7 +26,7 @@ Copy-Item .env.example .env
 pip install -r requirements.txt
 python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
-- **Web Portal (15 màn hình + Session Chat History):** `http://127.0.0.1:8000/`
+- **Web Portal React/shadcn (10 tab chính + các màn hình chuyên sâu & Session Chat History):** `http://127.0.0.1:8000/` *(giao diện HTML rút gọn 8 tab tại `http://127.0.0.1:8000/legacy`)*
 - **Swagger API Docs:** `http://127.0.0.1:8000/docs`
 - **Chạy kiểm thử & hygiene:**
 ```powershell
@@ -43,10 +43,10 @@ python scripts/verify_production_readiness.py
 |---|---|
 | [`docs/full_codebase_audit.md`](docs/full_codebase_audit.md) | Kiểm toán codebase đồng bộ theo mã nguồn hiện tại |
 | [`docs/module_map.md`](docs/module_map.md) | Bản đồ toàn bộ module `app/`, `alembic/`, `scripts/`, `tests/` |
-| [`docs/Architecture.md`](docs/Architecture.md) & [`docs/Data_Flow.md`](docs/Data_Flow.md) | Kiến trúc hệ thống & luồng Ingestion/Retrieval (Mermaid) |
-| [`docs/Database_Schema.md`](docs/Database_Schema.md) | Thiết kế 23 bảng PostgreSQL + pgvector & Database ERD (Mermaid) |
+| [`docs/architecture.md`](docs/architecture.md) & [`docs/data_flow.md`](docs/data_flow.md) | Kiến trúc hệ thống & luồng Ingestion/Retrieval (Mermaid) |
+| [`docs/Database_Schema.md`](docs/Database_Schema.md) | Thiết kế 23 bảng lõi ban đầu (hiện mở rộng lên 25 bảng ORM trong `app/db/models.py` + 4 bảng HITL/ISO 42001 qua 15 migrations) & Database ERD (Mermaid) |
 | [`docs/API_Documentation.md`](docs/API_Documentation.md) | Đặc tả toàn bộ REST API endpoints |
-| [`docs/Security_Architecture.md`](docs/Security_Architecture.md), [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md), [`docs/SECURITY_REMEDIATION_REPORT.md`](docs/SECURITY_REMEDIATION_REPORT.md), [`docs/SECURITY_TEST_PLAN.md`](docs/SECURITY_TEST_PLAN.md) & [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | Kiến trúc bảo mật, kiểm toán Phase 1, khắc phục P0/P1 & Threat Model |
+| [`docs/Security_Architecture.md`](docs/Security_Architecture.md), [`docs/SECURITY_AUDIT.md`](docs/SECURITY_AUDIT.md), [`docs/SECURITY_REMEDIATION_REPORT.md`](docs/SECURITY_REMEDIATION_REPORT.md), [`docs/SECURITY_TEST_PLAN.md`](docs/SECURITY_TEST_PLAN.md) & [`docs/Threat_Model.md`](docs/Threat_Model.md) | Kiến trúc bảo mật, kiểm toán Phase 1, khắc phục P0/P1 & Threat Model |
 | [`docs/DATABASE_ARCHITECTURE.md`](docs/DATABASE_ARCHITECTURE.md), [`docs/DATA_LIFECYCLE.md`](docs/DATA_LIFECYCLE.md) & [`docs/DATABASE_RECOVERY_GUIDE.md`](docs/DATABASE_RECOVERY_GUIDE.md) | Pooling, Transaction/RLS, vòng đời dữ liệu & hướng dẫn khôi phục |
 | [`docs/INGESTION_ARCHITECTURE.md`](docs/INGESTION_ARCHITECTURE.md) | Đánh giá 7 định dạng, chunking & Ingestion State Machine |
 | [`docs/RAG_ARCHITECTURE.md`](docs/RAG_ARCHITECTURE.md), [`docs/RETRIEVAL_DESIGN.md`](docs/RETRIEVAL_DESIGN.md), [`docs/EVIDENCE_VERIFICATION.md`](docs/EVIDENCE_VERIFICATION.md) & [`docs/RAG_FAILURE_ANALYSIS.md`](docs/RAG_FAILURE_ANALYSIS.md) | Kiến trúc RAG, Hybrid Retrieval, kiểm chứng Citation & phân tích lỗi |
@@ -56,6 +56,7 @@ python scripts/verify_production_readiness.py
 | [`docs/Environment_Variables.md`](docs/Environment_Variables.md), [`docs/Troubleshooting.md`](docs/Troubleshooting.md), [`docs/Known_Limitations.md`](docs/Known_Limitations.md) & [`docs/ADR.md`](docs/ADR.md) | Biến môi trường, xử lý sự cố, giới hạn công khai & ADR |
 
 ### Hồ sơ thực tập (Tuần 1 – Tuần 3)
-- **Tuần 1**: [`reports/week_01/`](reports/week_01/) · [`docs/week1_ai_verification.md`](docs/week1_ai_verification.md) · [`docs/week1_scope.md`](docs/week1_scope.md)
-- **Tuần 2**: [`reports/week_02/`](reports/week_02/) · [`docs/week2/`](docs/week2/) · nhánh `week-02-submission`
-- **Tuần 3**: [`reports/week_03/`](reports/week_03/) · [`reports/week_03/README.md`](reports/week_03/README.md) · [`Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_3.docx`](reports/week_03/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_3.docx)
+*(Lưu ý: Thư mục `reports/` được loại trừ khỏi Git theo `.gitignore` để giữ sạch nhánh sản xuất `main`, chỉ lưu cục bộ và nộp trực tiếp qua cổng học tập.)*
+- **Tuần 1**: `reports/week_01/` *(cục bộ)* · [`docs/week1_ai_verification.md`](docs/week1_ai_verification.md) · [`docs/week1_scope.md`](docs/week1_scope.md)
+- **Tuần 2**: `reports/week_02/` *(cục bộ)* · [`docs/week2/`](docs/week2/) · nhánh `week-02-submission`
+- **Tuần 3**: `reports/week_03/` *(cục bộ)* · `reports/week_03/README.md` · `reports/week_03/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_3.docx`

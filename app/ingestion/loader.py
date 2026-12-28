@@ -1,11 +1,11 @@
 """Document loader module supporting TXT, MD, HTML, CSV, PDF, and DOCX with security scanning."""
 
+import csv
+import io
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-import csv
 from dataclasses import dataclass
 from html.parser import HTMLParser
-import io
 from pathlib import Path
 
 from docx import Document as DocxFile

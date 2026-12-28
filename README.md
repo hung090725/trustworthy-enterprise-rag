@@ -55,8 +55,9 @@ python scripts/verify_production_readiness.py
 | [`docs/Deployment_Guide.md`](docs/Deployment_Guide.md) & [`docs/Backup_and_Recovery_Guide.md`](docs/Backup_and_Recovery_Guide.md) | Hướng dẫn triển khai 4 môi trường, CI/CD & Backup/Restore |
 | [`docs/Environment_Variables.md`](docs/Environment_Variables.md), [`docs/Troubleshooting.md`](docs/Troubleshooting.md), [`docs/Known_Limitations.md`](docs/Known_Limitations.md) & [`docs/ADR.md`](docs/ADR.md) | Biến môi trường, xử lý sự cố, giới hạn công khai & ADR |
 
-### Hồ sơ thực tập (Tuần 1 – Tuần 3)
+### Hồ sơ thực tập (Tuần 1 – Tuần 4)
 *(Lưu ý: Thư mục `reports/` được loại trừ khỏi Git theo `.gitignore` để giữ sạch nhánh sản xuất `main`, chỉ lưu cục bộ và nộp trực tiếp qua cổng học tập.)*
 - **Tuần 1**: `reports/week_01/` *(cục bộ)* · [`docs/week1_ai_verification.md`](docs/week1_ai_verification.md) · [`docs/week1_scope.md`](docs/week1_scope.md)
 - **Tuần 2**: `reports/week_02/` *(cục bộ)* · [`docs/week2/`](docs/week2/) · nhánh `week-02-submission`
 - **Tuần 3**: `reports/week_03/` *(cục bộ)* · `reports/week_03/README.md` · `reports/week_03/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_3.docx`
+- **Tuần 4**: `reports/week_04/` *(cục bộ)* · `reports/week_04/README.md` · `reports/week_04/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_4.docx` · nhánh MR Mức 1 `refactor/ingestion-sort-stdlib-imports` (`b513a6a`)

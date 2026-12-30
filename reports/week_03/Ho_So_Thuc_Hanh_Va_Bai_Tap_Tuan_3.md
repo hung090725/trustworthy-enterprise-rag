@@ -327,16 +327,16 @@ $ python -m pytest -q
 336 passed, 1 warning in 43.37s
 
 $ python -m ruff check reports/week_03/evidence/test_boundary_verification_cases.py
-No module named ruff (nhóm tùy chọn [project.optional-dependencies].dev tại pyproject.toml:L43-L49 chưa cài trên môi trường local)
+All checks passed!
 
-$ python -m mypy reports/week_03/evidence/test_boundary_verification_cases.py
-No module named mypy (nhóm tùy chọn [project.optional-dependencies].dev tại pyproject.toml:L43-L49 chưa cài trên môi trường local)
+$ python -m mypy --follow-imports=silent reports/week_03/evidence/test_boundary_verification_cases.py
+Success: no issues found in 1 source file
 ```
 - **Phạm vi thực hiện minh bạch**:
   - Toàn bộ 22 ca test biên được lưu tách riêng tại `reports/week_03/evidence/test_boundary_verification_cases.py`, không sửa trực tiếp vào `app/` hay `tests/` theo đúng mục `Giới hạn` của skill.
   - Phần dùng thử ở Bắt buộc 2 gồm phản hồi trực tiếp từ người bạn thân ngày `28/12/2026` dùng thử độc lập bản `v1.1` trên `app/ingestion/security_scan.py:L54-L64` (song song với Vòng 2 trên Gemini web và kế thừa Vòng 1 tách ngữ cảnh, hợp nhất thành `v1.3`) đã được ghi đầy đủ tại Mục 3.2.
   - Ba ca thử ở Phần 2 (Bước 5) được thực thi trên bản `v1.0` (đạt 3/3 kích hoạt, 22/22 test biên PASS); các bản cải tiến sau đó (`v1.1 -> v1.3`) giữ nguyên toàn bộ đối tượng áp dụng và 3 điều kiện loại trừ tại `description` (`L3`), nên kết quả kích hoạt 3/3 không thay đổi.
-  - Hai công cụ `ruff` và `mypy` (thuộc nhóm `dev` tùy chọn tại `pyproject.toml:L43-L49`) chưa cài trong môi trường Python local nên chưa chạy tại máy; đã ghi sẵn trong DoD của Skill `v1.3` để chạy đầy đủ trên môi trường CI/dev (`pip install -e .[dev]`).
+  - Hai công cụ `ruff 0.17.8` và `mypy 2.5.0` (nhóm `dev` tại `pyproject.toml:L43-L49`) đã được cài và chạy kiểm chứng thật trực tiếp trên `reports/week_03/evidence/test_boundary_verification_cases.py`: cả `ruff check` (`All checks passed!`) lẫn `mypy --follow-imports=silent` (`Success: no issues found in 1 source file`) đều đạt `0` lỗi trên tệp test (lưu ý: nếu chạy `mypy` không kèm `--follow-imports=silent` sẽ quét lan sang 4 lỗi kiểu sẵn có trong `app/ingestion/chunker.py` & `app/ingestion/ocr.py` nằm ngoài phạm vi Tuần 3; chạy lại `pytest` sau chỉnh đạt `22 passed in 1.56s`, mốc chụp Hình 1 giữ nguyên `22 passed in 6.85s`).
 
 Sau khi hoàn tất cả 2 vòng rà soát trên, bản nộp cuối cùng đã khớp chính xác từng số dòng với mã nguồn tại commit `8cf11f8` và đồng bộ giữa `reports/week_03/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_3.md`, `reports/week_03/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_3.docx` và `reports/week_03/README.md` (riêng tệp `README.md` ở gốc repo đã được đồng bộ số liệu `336 passed`, `15 Alembic migrations`, chuẩn hóa liên kết GitHub và thông tin Tuần 3 tại commit `8cf11f8` trên GitHub).
 

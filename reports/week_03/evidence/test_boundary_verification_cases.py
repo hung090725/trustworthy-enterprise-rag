@@ -6,12 +6,12 @@ chạy thực tế và PASS 100% trên mã nguồn dự án `trustworthy-enterpr
 """
 
 from pathlib import Path
+
 import pytest
 
 from app.core.exceptions import InvalidChunkConfigError, PayloadTooLargeError
 from app.ingestion.chunker import validate_chunk_config
 from app.ingestion.loader import TextDocumentLoader
-
 
 # === CA THỬ 1: TextDocumentLoader.max_file_size_bytes (app/ingestion/loader.py:L94-L122, L331-L360) ===
 
@@ -89,7 +89,7 @@ def test_text_loader_invalid_type_max_size_raises_type_error(tmp_path: Path) -> 
 def test_validate_chunk_config_valid_boundaries_succeed(
     chunk_size: int, chunk_overlap: int
 ) -> None:
-    assert validate_chunk_config(chunk_size=chunk_size, chunk_overlap=chunk_overlap) is None
+    validate_chunk_config(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
 
 
 @pytest.mark.parametrize(

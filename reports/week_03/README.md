@@ -33,7 +33,9 @@ Thư mục này chứa toàn bộ tài liệu nộp bài **Tuần 3: Context eng
 ## 5. Lệnh Tái Lập Kiểm Chứng (Commit `8cf11f8`)
 
 ```powershell
-# Tái lập 22 ca test biên do Skill sinh ra (kỳ vọng: 22 passed)
+# Tái lập 22 ca test biên & kiểm tra lint/type bằng ruff + mypy
+python -m ruff check reports/week_03/evidence/test_boundary_verification_cases.py
+python -m mypy --follow-imports=silent reports/week_03/evidence/test_boundary_verification_cases.py
 python -m pytest reports/week_03/evidence/test_boundary_verification_cases.py -v
 
 # Xác nhận toàn bộ bộ kiểm thử dự án không bị ảnh hưởng (kỳ vọng: 336 passed)

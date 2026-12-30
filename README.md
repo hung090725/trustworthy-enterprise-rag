@@ -55,8 +55,9 @@ python scripts/verify_production_readiness.py
 | [`docs/Deployment_Guide.md`](docs/Deployment_Guide.md) & [`docs/Backup_and_Recovery_Guide.md`](docs/Backup_and_Recovery_Guide.md) | Hướng dẫn triển khai 4 môi trường, CI/CD & Backup/Restore |
 | [`docs/Environment_Variables.md`](docs/Environment_Variables.md), [`docs/Troubleshooting.md`](docs/Troubleshooting.md), [`docs/Known_Limitations.md`](docs/Known_Limitations.md) & [`docs/ADR.md`](docs/ADR.md) | Biến môi trường, xử lý sự cố, giới hạn công khai & ADR |
 
-### Hồ sơ thực tập (Tuần 1 – Tuần 3)
-*(Lưu ý: Thư mục `reports/` được loại trừ khỏi Git theo `.gitignore` để giữ sạch nhánh sản xuất `main`, chỉ lưu cục bộ và nộp trực tiếp qua cổng học tập.)*
+### Hồ sơ thực tập (Tuần 1 – Tuần 4)
+*(Lưu ý: Thư mục `reports/` được loại trừ khỏi Git theo `.gitignore` để giữ sạch nhánh sản xuất `main`; từng đợt nộp đầy đủ mã nguồn + Word + bằng chứng được đóng gói riêng trên các nhánh `week-02-submission`, `week-03-submission` và `week-04-submission`.)*
 - **Tuần 1**: `reports/week_01/` *(cục bộ)* · [`docs/week1_ai_verification.md`](docs/week1_ai_verification.md) · [`docs/week1_scope.md`](docs/week1_scope.md)
-- **Tuần 2**: `reports/week_02/` *(cục bộ)* · [`docs/week2/`](docs/week2/) · nhánh `week-02-submission`
-- **Tuần 3**: `reports/week_03/` *(cục bộ)* · `reports/week_03/README.md` · `reports/week_03/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_3.docx`
+- **Tuần 2**: `reports/week_02/` · [`docs/week2/`](docs/week2/) · nhánh [`week-02-submission`](https://github.com/hung090725/trustworthy-enterprise-rag/tree/week-02-submission)
+- **Tuần 3**: `reports/week_03/` · `reports/week_03/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_3.docx` · nhánh [`week-03-submission`](https://github.com/hung090725/trustworthy-enterprise-rag/tree/week-03-submission)
+- **Tuần 4**: `reports/week_04/` · `reports/week_04/Ho_So_Thuc_Hanh_Va_Bai_Tap_Tuan_4.docx` · nhánh MR Mức 1 [`refactor/ingestion-sort-stdlib-imports`](https://github.com/hung090725/trustworthy-enterprise-rag/tree/refactor/ingestion-sort-stdlib-imports) (`b513a6a`) · nhánh nộp [`week-04-submission`](https://github.com/hung090725/trustworthy-enterprise-rag/tree/week-04-submission)

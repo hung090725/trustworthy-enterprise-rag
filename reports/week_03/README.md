@@ -13,7 +13,7 @@ Thư mục này chứa toàn bộ tài liệu nộp bài **Tuần 3: Context eng
 ## 2. Ảnh Minh Chứng Chạy Máy & Đối Chiếu Mã Nguồn Thật (`evidence/`)
 
 - [`evidence/ev_w3_01_pytest_22_passed.png`](./evidence/ev_w3_01_pytest_22_passed.png): Kết quả chạy máy thật `python -m pytest reports/week_03/evidence/test_boundary_verification_cases.py -v` (**`22 passed in 6.85s`** — gồm 6 ca biên `TextDocumentLoader` ở Ca thử 1 và 16 ca biên `validate_chunk_config` ở Ca thử 2).
-- [`evidence/ev_w3_02_source_lines_audit.png`](./evidence/ev_w3_02_source_lines_audit.png): Ảnh trích xuất trực tiếp số dòng mã nguồn thật từ `app/ingestion/loader.py:L115-L122`, `app/ingestion/chunker.py:L19-L28`, `app/core/exceptions.py:L47-L58`, `tests/test_loader.py:L96-L114`, và `app/ingestion/security_scan.py:L54-L64`.
+- [`evidence/ev_w3_02_source_lines_audit.png`](./evidence/ev_w3_02_source_lines_audit.png): Ảnh trích xuất trực tiếp số dòng mã nguồn thật từ `app/ingestion/loader.py:L116-L122`, `app/ingestion/chunker.py:L19-L28`, `app/core/exceptions.py:L47-L58`, `tests/test_loader.py:L96-L114`, và `app/ingestion/security_scan.py:L54-L64`.
 - [`evidence/ev_w3_03_three_cases_and_sync_check.png`](./evidence/ev_w3_03_three_cases_and_sync_check.png): Bảng tổng hợp kết quả kích hoạt 3/3 ca thử, 3 vòng phản hồi Bắt buộc 2 (`v1.0 → v1.1 → v1.2 → v1.3`) và kết quả kiểm chứng đồng bộ `.md ↔ .docx ↔ README.md`.
 - [`evidence/test_boundary_verification_cases.py`](./evidence/test_boundary_verification_cases.py): Mã nguồn `pytest` gồm đủ 22 ca kiểm thử biên do skill sinh ra (có thể chạy lại bất cứ lúc nào để tái lập kết quả `22 passed`).
 
@@ -26,8 +26,8 @@ Thư mục này chứa toàn bộ tài liệu nộp bài **Tuần 3: Context eng
 
 ## 4. Liên Kết Kế Thừa Tuần 1 -> Tuần 2 -> Tuần 3
 
-- **Tuần 1**: [`reports/week_01/`](../week_01/) · [`docs/week1_scope.md`](../../docs/week1_scope.md) · [`docs/week1_ai_verification.md`](../../docs/week1_ai_verification.md) — nền móng dự án & nguyên tắc kiểm chứng đầu ra AI.
-- **Tuần 2**: [`reports/week_02/`](../week_02/) · [`docs/ai_engineer_rules.md`](../../docs/ai_engineer_rules.md) · [`docs/module_map.md`](../../docs/module_map.md) · [`docs/week2/Bo_5_Prompt_Mau_Tuan2.md`](../../docs/week2/Bo_5_Prompt_Mau_Tuan2.md) — bộ 5 Prompt mẫu và bài học kiểm chứng test biên `N`/`N+1` trên `tests/test_loader.py`.
+- **Tuần 1**: `reports/week_01/` *(cục bộ)* · [`docs/week1_scope.md`](../../docs/week1_scope.md) · [`docs/week1_ai_verification.md`](../../docs/week1_ai_verification.md) — nền móng dự án & nguyên tắc kiểm chứng đầu ra AI.
+- **Tuần 2**: `reports/week_02/` (nhánh [`week-02-submission`](https://github.com/hung090725/trustworthy-enterprise-rag/tree/week-02-submission)) · [`docs/ai_engineer_rules.md`](../../docs/ai_engineer_rules.md) · [`docs/module_map.md`](../../docs/module_map.md) · [`docs/week2/Bo_5_Prompt_Mau_Tuan2.md`](../../docs/week2/Bo_5_Prompt_Mau_Tuan2.md) — bộ 5 Prompt mẫu và bài học kiểm chứng test biên `N`/`N+1` trên `tests/test_loader.py`.
 - **Tuần 3 (thư mục này)**: đóng gói bài học Tuần 1–2 thành File quy ước 1 trang, Skill mẫu tùy biến và Skill tự viết `kiem-chung-test-bien-pytest` (3 ca thử thực thi trên `v1.0` đạt 3/3 kích hoạt & `22 passed in 6.85s`, hoàn thiện qua 3 vòng dùng thử lên `v1.3`).
 
 ## 5. Lệnh Tái Lập Kiểm Chứng (Commit `8cf11f8`)

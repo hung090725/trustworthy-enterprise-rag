@@ -1,7 +1,7 @@
 # Lưu Đồ Phân Rã Quy Trình Bản Sạch — Tuần 4 (Bắt Buộc 2)
 
 - **Học viên**: Nguyễn Văn Hưng
-- **Ngày hoàn thành**: 28/12/2026
+- **Ngày hoàn thành**: 30/12/2026
 - **Dự án**: `trustworthy-enterprise-rag`
 - **Quy trình được phân rã**: Tiếp nhận, kiểm tra an toàn, duyệt rủi ro và nạp tài liệu mới vào kho tri thức (`POST /api/v1/ingestion/upload`)
 

@@ -1,7 +1,7 @@
 # HỒ SƠ THỰC HÀNH VÀ BÀI TẬP TUẦN 4 — KIỂM SOÁT & PHÂN RÃ QUY TRÌNH
 
 - **Học viên**: Nguyễn Văn Hưng
-- **Ngày hoàn thành**: 28/12/2026
+- **Ngày hoàn thành**: 30/12/2026
 - **Dự án thực hành**: `trustworthy-enterprise-rag` (Track: Backend / AI Engineering)
 - **Nhánh & commit đối chiếu**: Nhánh `main` giữ nguyên mã nguồn gốc (`8cf11f8`, cập nhật `README.md` tại `bb6f67b`); phần thay đổi hàng loạt Mức 1 được làm tách riêng trên nhánh `refactor/ingestion-sort-stdlib-imports` (commit `b513a6a`, đặt tên theo quy ước Skill Tuần 3 `reports/week_03/skills/chuan-hoa-ten-nhanh-rag.md`).
 

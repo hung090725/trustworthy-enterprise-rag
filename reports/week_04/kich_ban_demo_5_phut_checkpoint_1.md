@@ -1,6 +1,6 @@
 # Kịch Bản Demo 5 Phút — Checkpoint 1 (Mở Rộng Tuần 4 — Dàn Ý 1 Trang)
 
-- **Học viên**: Nguyễn Văn Hưng · **Ngày**: 28/12/2026 · **Dự án**: `trustworthy-enterprise-rag` · **Thời lượng**: `5 phút`
+- **Học viên**: Nguyễn Văn Hưng · **Ngày**: 30/12/2026 · **Dự án**: `trustworthy-enterprise-rag` · **Thời lượng**: `5 phút`
 
 ## 1. Ba ý chính trình bày trong 5 phút
 

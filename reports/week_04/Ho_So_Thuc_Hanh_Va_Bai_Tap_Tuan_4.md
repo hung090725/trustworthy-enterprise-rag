@@ -67,7 +67,7 @@ Mình chạy kiểm chứng đầy đủ cả 4 nhóm công cụ thật trên m�
 | Biên dịch thử (`python -m py_compile`) | `11/11` tệp không lỗi | `11/11` tệp không lỗi | Build sạch |
 | Test riêng phân hệ ingestion (`tests/test_loader.py`, `tests/test_chunker.py`, `tests/test_cleaner.py`, `tests/test_phase4_ingestion.py`) | `57 passed in 5.97s` | `57 passed in 3.10s` | Đạt `100%` |
 | Toàn bộ bộ test dự án (`python -m pytest -q`) | `336 passed, 1 warning in 20.94s` | `336 passed, 1 warning in 17.87s` | Đạt `100%` |
-| 22 test biên từ Tuần 3 (`reports/week_03/evidence/test_boundary_verification_cases.py`) | `22 passed` (mốc Tuần 3: `6.85s` / chạy lại: `2.13s`) | `22 passed in 1.99s` (và `ruff`/`mypy` 0 lỗi trên tệp test) | Đạt `100%` |
+| 22 test biên từ Tuần 3 (`reports/week_03/evidence/test_boundary_verification_cases.py`) | `22 passed` (mốc Tuần 3: `6.85s` / chạy lại: `2.13s`) | `22 passed in 1.99s` (và `ruff` / `mypy --follow-imports=silent` 0 lỗi trên tệp test) | Đạt `100%` |
 | Kiểm tra hồi quy dự án (`python scripts/verify_production_readiness.py`) | `ALL CHECKS PASSED` | `ALL CHECKS PASSED` (`mean_recall_at_k=1.0`, `mean_mrr=1.0`) | Đạt `100%` |
 
 ### 2.4. Nguyên văn Diff đã review (`reports/week_04/evidence/m1_ingestion_imports_reviewed.diff`)
@@ -433,6 +433,12 @@ $ python -m ruff check reports/week_04/evidence/verify_m1_ast_equivalence.py
 All checks passed!
 
 $ python -m mypy reports/week_04/evidence/verify_m1_ast_equivalence.py
+Success: no issues found in 1 source file
+
+$ python -m ruff check reports/week_03/evidence/test_boundary_verification_cases.py
+All checks passed!
+
+$ python -m mypy --follow-imports=silent reports/week_03/evidence/test_boundary_verification_cases.py
 Success: no issues found in 1 source file
 ```
 

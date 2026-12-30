@@ -32,6 +32,10 @@ python reports/week_04/evidence/verify_m1_ast_equivalence.py 8cf11f8 b513a6a
 git diff --stat 8cf11f8..b513a6a
 python -m pytest tests/test_loader.py tests/test_chunker.py tests/test_cleaner.py tests/test_phase4_ingestion.py -v
 python -m pytest -q
+python -m ruff check reports/week_04/evidence/verify_m1_ast_equivalence.py
+python -m mypy reports/week_04/evidence/verify_m1_ast_equivalence.py
+python -m ruff check reports/week_03/evidence/test_boundary_verification_cases.py
+python -m mypy --follow-imports=silent reports/week_03/evidence/test_boundary_verification_cases.py
 python -m pytest reports/week_03/evidence/test_boundary_verification_cases.py -v
 python scripts/verify_production_readiness.py
 ```

@@ -1,13 +1,13 @@
 """Ingestion Reliability State Machine, Idempotency, Retry/Dead-Letter, and In-Process Background Runner."""
 
+import json
+import threading
+import uuid
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from enum import Enum
-import json
-import threading
-import uuid
 
 
 class IngestionState(str, Enum):

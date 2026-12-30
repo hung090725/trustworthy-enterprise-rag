@@ -10,11 +10,11 @@ Chandra $2M, MinerU $20M/mo, YomiToku OSS CC BY-NC-SA 4.0) by default for FPT So
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
 import re
-from typing import Any
 import unicodedata
+from dataclasses import dataclass
+from typing import Any
 
 from google import genai
 from google.genai import types

@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import io
-from pathlib import Path
 import re
 import socket
 import struct
 import zipfile
+from pathlib import Path
 
 from app.core.exceptions import DocumentReadError, PayloadTooLargeError
 

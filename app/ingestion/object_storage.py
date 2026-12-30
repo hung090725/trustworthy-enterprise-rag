@@ -6,9 +6,9 @@ external ingestion workers share raw uploaded files without needing boto3.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import hashlib
 import hmac
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 from urllib.parse import quote, urlparse

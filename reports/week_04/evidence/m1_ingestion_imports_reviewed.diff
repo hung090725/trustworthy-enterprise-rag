@@ -1,0 +1,109 @@
+diff --git a/app/ingestion/incremental.py b/app/ingestion/incremental.py
+index f5c8ed9..b2c89d3 100644
+--- a/app/ingestion/incremental.py
++++ b/app/ingestion/incremental.py
+@@ -9,12 +9,12 @@ Implements:
+ 
+ from __future__ import annotations
+ 
+-from collections.abc import Sequence
+-from dataclasses import asdict, dataclass
+-from datetime import datetime, timezone
+ import hashlib
+ import json
+ import threading
++from collections.abc import Sequence
++from dataclasses import asdict, dataclass
++from datetime import datetime, timezone
+ 
+ 
+ def sha256_text(content: str) -> str:
+diff --git a/app/ingestion/loader.py b/app/ingestion/loader.py
+index fed3efe..1db2d99 100644
+--- a/app/ingestion/loader.py
++++ b/app/ingestion/loader.py
+@@ -1,11 +1,11 @@
+ """Document loader module supporting TXT, MD, HTML, CSV, PDF, and DOCX with security scanning."""
+ 
++import csv
++import io
+ from abc import ABC, abstractmethod
+ from collections.abc import Callable
+-import csv
+ from dataclasses import dataclass
+ from html.parser import HTMLParser
+-import io
+ from pathlib import Path
+ 
+ from docx import Document as DocxFile
+diff --git a/app/ingestion/object_storage.py b/app/ingestion/object_storage.py
+index 130de0a..927f3e0 100644
+--- a/app/ingestion/object_storage.py
++++ b/app/ingestion/object_storage.py
+@@ -6,9 +6,9 @@ external ingestion workers share raw uploaded files without needing boto3.
+ 
+ from __future__ import annotations
+ 
+-from datetime import datetime, timezone
+ import hashlib
+ import hmac
++from datetime import datetime, timezone
+ from pathlib import Path
+ from typing import Protocol
+ from urllib.parse import quote, urlparse
+diff --git a/app/ingestion/ocr.py b/app/ingestion/ocr.py
+index 3798ee9..012e338 100644
+--- a/app/ingestion/ocr.py
++++ b/app/ingestion/ocr.py
+@@ -10,11 +10,11 @@ Chandra $2M, MinerU $20M/mo, YomiToku OSS CC BY-NC-SA 4.0) by default for FPT So
+ 
+ from __future__ import annotations
+ 
+-from dataclasses import dataclass
+ import json
+ import re
+-from typing import Any
+ import unicodedata
++from dataclasses import dataclass
++from typing import Any
+ 
+ from google import genai
+ from google.genai import types
+diff --git a/app/ingestion/security_scan.py b/app/ingestion/security_scan.py
+index 8173d1b..ef976bc 100644
+--- a/app/ingestion/security_scan.py
++++ b/app/ingestion/security_scan.py
+@@ -3,11 +3,11 @@
+ from __future__ import annotations
+ 
+ import io
+-from pathlib import Path
+ import re
+ import socket
+ import struct
+ import zipfile
++from pathlib import Path
+ 
+ from app.core.exceptions import DocumentReadError, PayloadTooLargeError
+ 
+diff --git a/app/ingestion/state_machine.py b/app/ingestion/state_machine.py
+index 7962906..4d68f55 100644
+--- a/app/ingestion/state_machine.py
++++ b/app/ingestion/state_machine.py
+@@ -1,13 +1,13 @@
+ """Ingestion Reliability State Machine, Idempotency, Retry/Dead-Letter, and In-Process Background Runner."""
+ 
++import json
++import threading
++import uuid
+ from collections.abc import Callable
+ from concurrent.futures import Future, ThreadPoolExecutor
+ from dataclasses import dataclass, replace
+ from datetime import datetime, timezone
+ from enum import Enum
+-import json
+-import threading
+-import uuid
+ 
+ 
+ class IngestionState(str, Enum):

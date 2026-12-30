@@ -54,20 +54,21 @@ Khi mình hỏi lại AI lý do giữ nguyên 6 lệnh `import` nằm trong hàm
 
 ### 2.3. Bằng chứng không làm hỏng gì — Đối chiếu Số TRƯỚC vs Số SAU
 
-Vì môi trường Python trên máy mình chưa cài hai gói tùy chọn `ruff` và `mypy` (`pyproject.toml:L43-L49`), mình ghi rõ giới hạn này và tự viết script kiểm chứng trực tiếp bằng thư viện chuẩn Python (`reports/week_04/evidence/verify_m1_ast_equivalence.py`) kết hợp chạy lại toàn bộ bộ test trước và sau thay đổi:
+Mình chạy kiểm chứng đầy đủ cả 4 nhóm công cụ thật trên máy (`ruff 0.17.8`, `mypy 2.5.0`, script so sánh cấu trúc AST/Token/`py_compile` `reports/week_04/evidence/verify_m1_ast_equivalence.py`, và 3 tầng `pytest` + kiểm tra hồi quy) giữa mốc TRƯỚC (`8cf11f8`) và mốc SAU (`b513a6a`):
 
 | Hạng mục kiểm tra | Số TRƯỚC (`main` @ `8cf11f8`) | Số SAU (`refactor/ingestion-sort-stdlib-imports` @ `b513a6a`) | Nhận xét |
 | :--- | :--- | :--- | :--- |
 | Số tệp quét / tệp sửa trong `app/ingestion/` | `11` tệp / `0` tệp sửa | `11` tệp / đúng `6` tệp sửa (`0` tệp ngoài phạm vi) | Đúng phạm vi |
 | Tổng số dòng & dung lượng 6 tệp sửa | `1,796` dòng / `72,486` bytes | `1,796` dòng / `72,486` bytes (`+12 / -12`) | Không lệch dòng nào |
-| Số tệp sai thứ tự `import` (`I001`) | `6/11` tệp | `0/11` tệp (`11/11` đạt) | Sửa xong hết |
+| Lint `ruff 0.17.8` quy tắc `I001` (`--select I001 app/ingestion/`) | `Found 6 errors.` (`6/11` tệp) | `All checks passed!` (`0/11` tệp) | Sửa sạch `I001` |
+| Lint `ruff 0.17.8` trọn bộ luật (`app/ingestion/`, `pyproject.toml:L72-L73`) | `Found 11 errors.` (`6 I001`, `2 E402`, `2 B905`, `1 S110`) | `Found 5 errors.` (`0 I001`; chỉ giữ lại đúng `5` mục Mức 2/3 tách riêng) | Giảm đúng `6` lỗi Mức 1 |
+| Kiểm tra kiểu tĩnh `mypy 2.5.0` (`app/ingestion/`) | `17` lỗi có sẵn trong `6` tệp | `17` lỗi có sẵn trong `6` tệp (`Δ = 0` lỗi mới) | Không phát sinh lỗi kiểu |
 | So sánh cấu trúc code (`AST` của `28` class, `77` hàm & chuỗi `Token` thân code) | `6/6` mã băm gốc | `6/6` mã băm trùng `100%`, không mất hay đổi tên `import` nào | Không đổi logic |
 | Biên dịch thử (`python -m py_compile`) | `11/11` tệp không lỗi | `11/11` tệp không lỗi | Build sạch |
 | Test riêng phân hệ ingestion (`tests/test_loader.py`, `tests/test_chunker.py`, `tests/test_cleaner.py`, `tests/test_phase4_ingestion.py`) | `57 passed in 5.97s` | `57 passed in 3.10s` | Đạt `100%` |
 | Toàn bộ bộ test dự án (`python -m pytest -q`) | `336 passed, 1 warning in 20.94s` | `336 passed, 1 warning in 17.87s` | Đạt `100%` |
-| 22 test biên từ Tuần 3 (`reports/week_03/evidence/test_boundary_verification_cases.py`) | `22 passed` (mốc Tuần 3: `6.85s` / chạy lại: `2.13s`) | `22 passed in 1.99s` | Đạt `100%` |
+| 22 test biên từ Tuần 3 (`reports/week_03/evidence/test_boundary_verification_cases.py`) | `22 passed` (mốc Tuần 3: `6.85s` / chạy lại: `2.13s`) | `22 passed in 1.99s` (và `ruff`/`mypy` 0 lỗi trên tệp test) | Đạt `100%` |
 | Kiểm tra hồi quy dự án (`python scripts/verify_production_readiness.py`) | `ALL CHECKS PASSED` | `ALL CHECKS PASSED` (`mean_recall_at_k=1.0`, `mean_mrr=1.0`) | Đạt `100%` |
-| Công cụ `ruff` / `mypy` trên máy local | Chưa cài (`No module named ruff/mypy`) | Chưa cài — đã bù bằng script Python so AST/Token/`I001`/`py_compile` | Minh bạch giới hạn |
 
 ### 2.4. Nguyên văn Diff đã review (`reports/week_04/evidence/m1_ingestion_imports_reviewed.diff`)
 
@@ -288,9 +289,9 @@ Khi chuyển sang làm Agent ở Tháng 2, lưu đồ trên giúp chia rõ ranh 
 ### 4.1. Kịch bản Demo 5 phút (tóm tắt từ dàn ý 1 trang `reports/week_04/kich_ban_demo_5_phut_checkpoint_1.md`)
 
 - **Ý 1 (`0:00 – 1:30`) — Kiểm soát phạm vi AI**: Mở nhánh riêng `refactor/ingestion-sort-stdlib-imports` (`b513a6a`) và tệp diff `reports/week_04/evidence/m1_ingestion_imports_reviewed.diff` để chỉ rõ chỉ sửa đúng `6/11` tệp `app/ingestion/` (`+12/-12` dòng), không chạm `main`, và đã loại 2 chỗ AI gợi ý sửa thêm (`app/ingestion/chunker.py:L141-L142` và `app/ingestion/security_scan.py:L16-L17`).
-- **Ý 2 (`1:30 – 3:15`) — Bằng chứng trước và sau**: Chạy trực tiếp `python reports/week_04/evidence/verify_m1_ast_equivalence.py 8cf11f8 b513a6a` chứng minh `6/6` tệp khớp `100%` AST/Token, `1,796` dòng / `72,486` bytes giữ nguyên, `py_compile` `11/11` sạch lỗi; kèm log chạy lại `57` test ingestion, `336` test toàn dự án, `22` test biên Tuần 3 và `scripts/verify_production_readiness.py`.
+- **Ý 2 (`1:30 – 3:15`) — Bằng chứng trước và sau**: Chạy trực tiếp `python -m ruff check --select I001 app/ingestion/` (`6` lỗi → `All checks passed!`), `python -m mypy app/ingestion/` (`17 → 17` lỗi cũ, `0` lỗi mới), `python reports/week_04/evidence/verify_m1_ast_equivalence.py 8cf11f8 b513a6a` (`6/6` tệp khớp `100%` AST/Token, `1,796` dòng / `72,486` bytes giữ nguyên, `py_compile 11/11` sạch lỗi); kèm log chạy lại `57` test ingestion, `336` test toàn dự án, `22` test biên Tuần 3 và `scripts/verify_production_readiness.py`.
 - **Ý 3 (`3:15 – 4:30`) — Lưu đồ sẵn sàng cho Tuần 5**: Mở Hình 3 (`reports/week_04/evidence/ev_w4_03_flowchart_ingestion_hitl.png`) trình bày luồng `POST /api/v1/ingestion/upload` với đủ 4 phần `Input – Điều kiện – Hành động – Output` và **4 điểm dừng chờ 3 nhóm `[NGƯỜI DUYỆT]` (`B3`, `B4`, `B5`, `B6`)**.
-- **Chốt & Hỏi đáp (`4:30 – 5:00`)**: Chốt bài học *"không đổi hành vi phải chứng minh bằng công cụ đo trước–sau"* và sẵn sàng trả lời câu hỏi khó nhất (*"Máy chưa cài `ruff`, đảo `import` vẫn có nguy cơ gây `circular import`, bạn dựa vào đâu để chắc chắn không hỏng?"* → trả lời bằng 3 lớp bằng chứng: so AST/Token khớp 100%, chỉ đảo trong nhóm thư viện chuẩn và giữ nguyên 6 lệnh `import` trong hàm, cộng chạy sạch `py_compile` + toàn bộ `57`/`336`/`22` test trên nhánh tách riêng dễ hoàn tác).
+- **Chốt & Hỏi đáp (`4:30 – 5:00`)**: Chốt bài học *"không đổi hành vi phải chứng minh bằng công cụ đo trước–sau"* và sẵn sàng trả lời câu hỏi khó nhất (*"Đảo thứ tự `import` trong Python dù qua `ruff` vẫn có thể gây `circular import` hoặc đổi hiệu ứng khởi tạo, bạn dựa vào đâu để chắc chắn không hỏng?"* → trả lời bằng 3 lớp bằng chứng: `ruff` xác nhận `I001: 6 → 0` & `mypy` `0` lỗi mới + script AST/Token khớp 100%, chỉ đảo trong nhóm thư viện chuẩn và giữ nguyên 6 lệnh `import` trong hàm, cộng chạy sạch `py_compile` + toàn bộ `57`/`336`/`22` test trên nhánh tách riêng dễ hoàn tác).
 
 ### 4.2. Ôn tập nhanh 5 chủ đề Quiz Checkpoint 1 (đúng bản chất + giới hạn và rủi ro)
 
@@ -400,10 +401,39 @@ Evaluation Regression Summary: {'dataset_name': 'abc_corp_golden_qa.json', 'tota
 PRODUCTION READINESS: ALL CHECKS PASSED
 
 $ python -m ruff --version
-python.exe: No module named ruff
+ruff 0.17.8
 
 $ python -m mypy --version
-python.exe: No module named mypy
+mypy 2.5.0 (compiled: yes)
+
+$ git switch main
+$ python -m ruff check --select I001 app/ingestion/
+Found 6 errors.
+[*] 6 fixable with --fix.
+
+$ python -m ruff check app/ingestion/
+Found 11 errors.
+[*] 6 fixable with --fix (2 unsafe fixes available with --fix --unsafe-fixes).
+
+$ python -m mypy app/ingestion/
+Found 17 errors in 6 files (checked 11 source files)
+
+$ git switch refactor/ingestion-sort-stdlib-imports
+$ python -m ruff check --select I001 app/ingestion/
+All checks passed!
+
+$ python -m ruff check app/ingestion/
+Found 5 errors.
+2 unsafe fixes available with --fix --unsafe-fixes.
+
+$ python -m mypy app/ingestion/
+Found 17 errors in 6 files (checked 11 source files)
+
+$ python -m ruff check reports/week_04/evidence/verify_m1_ast_equivalence.py
+All checks passed!
+
+$ python -m mypy reports/week_04/evidence/verify_m1_ast_equivalence.py
+Success: no issues found in 1 source file
 ```
 
 ### 6.2. Ba ảnh minh chứng thực tế

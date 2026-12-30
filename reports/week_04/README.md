@@ -25,6 +25,9 @@ Toàn bộ thay đổi hàng loạt Mức 1 (sắp xếp thứ tự `import` th�
 ## 4. Lệnh chạy lại để kiểm chứng
 
 ```powershell
+python -m ruff check --select I001 app/ingestion/
+python -m ruff check app/ingestion/
+python -m mypy app/ingestion/
 python reports/week_04/evidence/verify_m1_ast_equivalence.py 8cf11f8 b513a6a
 git diff --stat 8cf11f8..b513a6a
 python -m pytest tests/test_loader.py tests/test_chunker.py tests/test_cleaner.py tests/test_phase4_ingestion.py -v

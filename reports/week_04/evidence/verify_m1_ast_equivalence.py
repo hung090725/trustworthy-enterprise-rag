@@ -15,12 +15,12 @@ import ast
 import hashlib
 import io
 import py_compile
+import shutil
 import subprocess
 import sys
 import tempfile
 import tokenize
 from pathlib import Path
-
 
 ROOT = Path(__file__).resolve().parents[3]
 INGESTION_DIR = ROOT / "app" / "ingestion"
@@ -38,8 +38,9 @@ EXPECTED_TARGET_FILES: tuple[str, ...] = (
 
 
 def read_git_file(ref: str, rel_path: str) -> str:
-    return subprocess.check_output(
-        ["git", "show", f"{ref}:{rel_path}"],
+    git_bin = shutil.which("git") or "git"
+    return subprocess.check_output(  # noqa: S603
+        [git_bin, "show", f"{ref}:{rel_path}"],
         cwd=ROOT,
         text=True,
         encoding="utf-8",
@@ -112,7 +113,7 @@ def check_stdlib_import_block_order(source: str) -> tuple[bool, int, list[str]]:
     excluding `from __future__ import ...`. Mid-file imports (E402) are counted separately.
     """
     lines = source.splitlines()
-    stdlib_names = getattr(sys, "stdlib_module_names", frozenset())
+    stdlib_names: frozenset[str] = getattr(sys, "stdlib_module_names", frozenset())
     block: list[tuple[int, str, str]] = []  # (kind: 0=import, 1=from; module; raw_line)
     e402_count = 0
     seen_code = False

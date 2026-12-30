@@ -1,7 +1,7 @@
 # HỒ SƠ THỰC HÀNH VÀ BÀI TẬP TUẦN 3 — CONTEXT ENGINEERING & SKILL
 
 - **Học viên**: Nguyễn Văn Hưng
-- **Ngày hoàn thành**: 28/12/2026
+- **Ngày hoàn thành**: 30/12/2026
 - **Đối tượng học (Dự án thực tế)**: `trustworthy-enterprise-rag` (Nền tảng AI Tri thức Doanh nghiệp có Kiểm chứng, Bảo mật và Đánh giá Chất lượng — Python `>= 3.11`, FastAPI `0.163.2`, Pydantic `2.14.2`, SQLAlchemy `2.1.10`, Alembic `1.20.1`, PostgreSQL + `pgvector`, `pytest 9.2.0`)
 - **Phạm vi hồ sơ**: Bao phủ trọn vẹn 9 trang tài liệu Tuần 3 — Lý thuyết (Trang 1–5), Thực hành 5 bước (Trang 6), Bài tập về nhà Bắt buộc 1, Bắt buộc 2 & Mở rộng (Trang 7), Tự kiểm tra 5 câu (Trang 8), Tóm tắt & Sổ ghi chú (Trang 9).
 - **Nguyên tắc kiểm chứng**: Mọi tên tệp, tên hàm, số dòng, toán tử, ngoại lệ và kết quả chạy thử đều được tự đối chiếu trực tiếp từ mã nguồn thực tế trong kho mã và chạy trên các hội thoại mới tách biệt ngữ cảnh; không chứa token, API key, mật khẩu hay dữ liệu khách hàng thật. Bản `.docx` được sinh tự động từ chính tệp `.md` gốc này (Single Source of Truth) để bảo đảm đồng bộ 100%.
